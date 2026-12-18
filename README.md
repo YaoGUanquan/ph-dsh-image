@@ -12,6 +12,8 @@ github:YaoGUanquan/ph-dsh-image#<full-commit-sha>
 
 For local development, add this directory as a plugin from DSH. A local directory install works but cannot be updated in place through the settings button.
 
+See [docs/INSTALL.md](docs/INSTALL.md) for a shareable install prompt, the Plugins page steps, and troubleshooting.
+
 No build or install script is required: the runtime files are plain ESM and the client module is shipped as-is.
 
 ## Configure
