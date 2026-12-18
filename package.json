@@ -1,6 +1,6 @@
 {
   "name": "ph-dsh-image",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Generate images through a user-configured new-api service, refine existing images from chat, and arrange them on an infinite canvas inside DeepSeek Harness.",
   "type": "module",
   "private": true,
