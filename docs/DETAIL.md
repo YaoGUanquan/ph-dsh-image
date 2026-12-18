@@ -8,10 +8,10 @@ Open **Settings → Image** and fill in:
 
 - the service base URL, including its version prefix (for example `https://example.test/v1`);
 - the API key, stored in DSH credentials and never returned to the browser;
-- the generation model and the edit model;
-- the output folder where successful results are copied.
+- the generation model and the edit model (type an ID, or choose one from the dropdown after models are read);
+- the output folder where successful results are copied (use **Choose folder** or type a path).
 
-Use **Test connection** to read the service's model list. A listed model is not proof that it supports image edits; that is determined when an edit is requested.
+Use **Test connection** to read the service's model list. The list is also loaded automatically when settings open and a saved connection exists. A listed model is not proof that it supports image edits; that is determined when an edit is requested.
 
 ## Generate and edit from chat
 

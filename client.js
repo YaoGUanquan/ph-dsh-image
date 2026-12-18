@@ -8,6 +8,7 @@ window.__ModuleLoader__.load({
     const TAB_ID = 'ph-dsh-image/canvas'
     const TAB_KIND = 'ph-dsh-image-canvas'
     const SCHEMA_HINT = 'ph-dsh-image'
+    let pickDirectory = null
 
     const CSS = `
 .phimg-settings{box-sizing:border-box;width:100%;max-width:760px;margin:0 auto;padding:8px 4px 40px;color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.55}
@@ -25,6 +26,8 @@ window.__ModuleLoader__.load({
 .phimg-input,.phimg-select{width:100%;min-width:0;height:32px;border:1px solid var(--dsw-alias-border-l2);border-radius:6px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);padding:0 9px;font:inherit;outline:none}
 .phimg-input:focus,.phimg-select:focus{border-color:var(--dsw-alias-brand-primary)}
 .phimg-input::placeholder{color:var(--dsw-alias-label-secondary);opacity:.75}
+.phimg-pick-row{display:flex;align-items:center;gap:6px;min-width:0}
+.phimg-pick-row .phimg-input{flex:1;min-width:0}
 .phimg-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:30px;padding:0 11px;border:1px solid var(--dsw-alias-border-l2);border-radius:6px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}
 .phimg-btn:hover:not(:disabled){border-color:var(--dsw-alias-brand-primary)}
 .phimg-btn:disabled{opacity:.45;cursor:not-allowed}
@@ -116,7 +119,7 @@ window.__ModuleLoader__.load({
     }
 
     function Field(props) {
-      return h('label', { className: 'phimg-field' },
+      return h('div', { className: 'phimg-field' },
         h('span', null, props.label),
         props.children,
         props.hint ? h('span', { className: 'phimg-muted' }, props.hint) : null,
@@ -153,8 +156,6 @@ window.__ModuleLoader__.load({
       const [updateChecked, setUpdateChecked] = useState(false)
       const [lastUpdate, setLastUpdate] = useState(null)
       const [confirmClear, setConfirmClear] = useState(false)
-      const modelsId = useRef('phimg-models-' + Math.random().toString(36).slice(2))
-
       useEffect(() => {
         let cancelled = false
         ;(async () => {
@@ -164,6 +165,12 @@ window.__ModuleLoader__.load({
             setView(value.settings)
             setForm(formFrom(value.settings))
             setLastUpdate(value.update || null)
+            setLoaded(true)
+            if (value.settings.baseUrl && value.settings.keyConfigured) {
+              api('settings.test', { baseUrl: value.settings.baseUrl }).then(testResult => {
+                if (!cancelled && testResult && Array.isArray(testResult.models)) setModels(testResult.models)
+              }).catch(() => {})
+            }
           } catch (loadError) {
             if (!cancelled) setError(messageOf(loadError))
           } finally {
@@ -226,6 +233,25 @@ window.__ModuleLoader__.load({
         })
       }
 
+      async function chooseOutputFolder() {
+        if (!pickDirectory) {
+          setError('当前 DSH 环境没有提供文件夹选择器，请直接在输入框填写路径。')
+          return
+        }
+        setBusy('pick')
+        setError('')
+        try {
+          const picked = await pickDirectory()
+          if (typeof picked === 'string' && picked.trim()) {
+            setForm(current => ({ ...current, outputDir: picked.trim() }))
+          }
+        } catch (pickError) {
+          setError('选择文件夹失败：' + messageOf(pickError))
+        } finally {
+          setBusy('')
+        }
+      }
+
       async function clearKey() {
         if (!confirmClear) {
           setConfirmClear(true)
@@ -284,6 +310,34 @@ window.__ModuleLoader__.load({
       const hasStoredKey = Boolean(view.keyConfigured)
       const latest = update && update.latest ? update.latest : null
 
+      function modelField(field, label, hint, placeholder) {
+        const value = form[field] || ''
+        const inList = models.includes(value)
+        return h(Field, { label, hint },
+          h('input', {
+            className: 'phimg-input',
+            value,
+            onChange: setField(field),
+            placeholder,
+            spellCheck: false,
+          }),
+          models.length
+            ? h('select', {
+              className: 'phimg-select',
+              style: { marginTop: '6px' },
+              value: inList ? value : '',
+              'aria-label': label + '：从已读取的模型中选择',
+              onChange: event => {
+                if (event.target.value) setForm(current => ({ ...current, [field]: event.target.value }))
+              },
+            },
+              inList ? null : h('option', { value: '' }, '从已读取的模型中选择…'),
+              models.map(id => h('option', { key: id, value: id }, id)),
+            )
+            : null,
+        )
+      }
+
       return h('div', { className: 'phimg-settings' },
         h('style', null, CSS),
         h('div', null,
@@ -302,14 +356,9 @@ window.__ModuleLoader__.load({
             h('input', { className: 'phimg-input', type: 'password', value: form.apiKey, onChange: setField('apiKey'), placeholder: hasStoredKey ? '已配置（留空保持不变）' : '粘贴 new-api 的 API Key', autoComplete: 'off', spellCheck: false }),
           ),
           h('div', { className: 'phimg-grid' },
-            h(Field, { label: '生成模型' },
-              h('input', { className: 'phimg-input', list: modelsId.current, value: form.generateModel, onChange: setField('generateModel'), placeholder: '例如 gpt-image-1', spellCheck: false }),
-            ),
-            h(Field, { label: '修改模型', hint: '留空则沿用生成模型。' },
-              h('input', { className: 'phimg-input', list: modelsId.current, value: form.editModel, onChange: setField('editModel'), placeholder: '例如 gpt-image-1', spellCheck: false }),
-            ),
+            modelField('generateModel', '生成模型', models.length ? '可以直接输入，或从下方已读取的模型下拉选择。' : '可以直接输入，或先检测连接获取模型列表。', '例如 gpt-image-1'),
+            modelField('editModel', '修改模型', '留空则沿用生成模型；可从下方下拉选择已读取的模型。', '例如 gpt-image-1'),
           ),
-          h('datalist', { id: modelsId.current }, models.map(id => h('option', { key: id, value: id }))),
           h('div', { className: 'phimg-actions' },
             h('button', { className: 'phimg-btn', type: 'button', onClick: testConnection, disabled: Boolean(busy) }, busy === 'test' ? '检测中…' : '检测连接 / 获取模型'),
             hasStoredKey || form.keyOriginMismatch
@@ -321,8 +370,13 @@ window.__ModuleLoader__.load({
 
         h('section', { className: 'phimg-card' },
           h('h3', null, '保存与默认参数'),
-          h(Field, { label: '输出文件夹', hint: '生成和修改结果会自动复制到这里，每次新建文件，不覆盖旧图。插件内部仍保留一份原图用于历史和画布；文件夹不可写时结果不会丢失，可以稍后重新导出。' },
-            h('input', { className: 'phimg-input', value: form.outputDir, onChange: setField('outputDir'), placeholder: '例如 D:\\Images 或 ~/Pictures/ph-dsh-image', spellCheck: false }),
+          h('div', { className: 'phimg-field' },
+            h('span', null, '输出文件夹'),
+            h('div', { className: 'phimg-pick-row' },
+              h('input', { className: 'phimg-input', value: form.outputDir, onChange: setField('outputDir'), placeholder: '例如 D:\\Images 或 ~/Pictures/ph-dsh-image', spellCheck: false, 'aria-label': '输出文件夹' }),
+              h('button', { className: 'phimg-btn', type: 'button', onClick: chooseOutputFolder, disabled: Boolean(busy) }, busy === 'pick' ? '选择中…' : '选择文件夹'),
+            ),
+            h('span', { className: 'phimg-muted' }, '生成和修改结果会自动复制到这里，每次新建文件，不覆盖旧图。插件内部仍保留一份原图用于历史和画布；文件夹不可写时结果不会丢失，可以稍后重新导出。'),
           ),
           h('div', { className: 'phimg-grid-3' },
             h(Field, { label: '默认尺寸' },
@@ -1416,6 +1470,21 @@ window.__ModuleLoader__.load({
         } catch (error) {
           try {
             console.warn('[ph-dsh-image] sidebar service unavailable:', error)
+          } catch {}
+        }
+        try {
+          if (typeof ctx.inject === 'function') {
+            ctx.inject(['uiWorkspace'], workspaceCtx => {
+              try {
+                if (workspaceCtx.uiWorkspace && typeof workspaceCtx.uiWorkspace.pickDirectory === 'function') {
+                  pickDirectory = workspaceCtx.uiWorkspace.pickDirectory.bind(workspaceCtx.uiWorkspace)
+                }
+              } catch {}
+            })
+          }
+        } catch (error) {
+          try {
+            console.warn('[ph-dsh-image] directory picker unavailable:', error)
           } catch {}
         }
       },
