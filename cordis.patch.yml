@@ -1,0 +1,4 @@
+- insert:
+    - id: ph-dsh-image
+      name: ph-dsh-image
+      config: {}

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Image studio",
+    "description": "Generate images through your own new-api service, refine existing images from chat, and arrange them on an infinite canvas.",
+    "detail": "docs/DETAIL.md"
+  }
+}
