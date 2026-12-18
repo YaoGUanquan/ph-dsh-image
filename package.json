@@ -35,7 +35,7 @@
     }
   },
   "scripts": {
-    "test": "node --test test/*.test.js",
+    "test": "node --test test/package.test.js test/service.test.js test/update.test.js test/util.test.js",
     "check": "node --check index.js && node --check client.js"
   },
   "license": "MIT"
