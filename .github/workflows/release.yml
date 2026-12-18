@@ -33,4 +33,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/latest.json --title "$GITHUB_REF_NAME" --notes "Release $GITHUB_REF_NAME" --verify-tag
+          cat > release-notes.md <<EOF
+          Release $GITHUB_REF_NAME
+
+          Install in DeepSeek Harness as a pinned plugin:
+
+          \`\`\`
+          github:YaoGUanquan/ph-dsh-image#${{ github.sha }}
+          \`\`\`
+          EOF
+          gh release create "$GITHUB_REF_NAME" dist/latest.json --title "$GITHUB_REF_NAME" --notes-file release-notes.md --verify-tag
