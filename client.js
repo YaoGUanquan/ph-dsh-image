@@ -696,21 +696,21 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function annotationShape(item, index, w, h, draft) {
-      const pts = (item.points || []).map(point => ({ x: point.x * w, y: point.y * h }))
+    function annotationShape(item, index, w, height, draft) {
+      const pts = (item.points || []).map(point => ({ x: point.x * w, y: point.y * height }))
       if (!pts.length) return null
       const accent = 'var(--dsw-alias-brand-primary)'
       const key = item.id || 'draft-' + index
       if (item.type === 'brush') {
         if (pts.length === 1) {
-          return h('circle', { key, cx: pts[0].x, cy: pts[0].y, r: Math.max(4, Math.min(w, h) * 0.018), fill: accent, opacity: 0.65 })
+          return h('circle', { key, cx: pts[0].x, cy: pts[0].y, r: Math.max(4, Math.min(w, height) * 0.018), fill: accent, opacity: 0.65 })
         }
         return h('polyline', {
           key,
           points: pts.map(point => point.x + ',' + point.y).join(' '),
           fill: 'none',
           stroke: accent,
-          strokeWidth: Math.max(4, Math.min(w, h) * 0.018),
+          strokeWidth: Math.max(4, Math.min(w, height) * 0.018),
           strokeLinecap: 'round',
           strokeLinejoin: 'round',
           opacity: 0.65,
@@ -1260,11 +1260,11 @@ window.__ModuleLoader__.load({
         let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
         for (const node of nodes) {
           const asset = assetMapRef.current[node.assetId]
-          const h = nodeImageHeight(node, asset) + 28
+          const nodeHeight = nodeImageHeight(node, asset) + 28
           minX = Math.min(minX, node.x)
           minY = Math.min(minY, node.y)
           maxX = Math.max(maxX, node.x + node.width)
-          maxY = Math.max(maxY, node.y + h)
+          maxY = Math.max(maxY, node.y + nodeHeight)
         }
         const width = el.clientWidth || 500
         const height = el.clientHeight || 400
