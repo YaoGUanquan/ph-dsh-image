@@ -13,6 +13,8 @@ Open **Settings → Image** and fill in:
 
 Use **Test connection** to read the service's model list. The list is also loaded automatically when settings open and a saved connection exists. A listed model is not proof that it supports image edits; that is determined when an edit is requested.
 
+Settings are saved automatically: address, model choices and defaults save shortly after editing or when the field loses focus; choosing a folder saves immediately; the API key saves when its field loses focus or after a successful connection test. The **Save settings** button remains available for an explicit save. Reopening settings restores the saved address, model choices, folder and default parameters, and refetches the model list in the background.
+
 ## Generate and edit from chat
 
 Ask for a new image. The agent calls `image_generate`; the result appears in the conversation and is saved to the configured folder.

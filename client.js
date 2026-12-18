@@ -156,14 +156,22 @@ window.__ModuleLoader__.load({
       const [updateChecked, setUpdateChecked] = useState(false)
       const [lastUpdate, setLastUpdate] = useState(null)
       const [confirmClear, setConfirmClear] = useState(false)
+      const [saveStatus, setSaveStatus] = useState({ state: 'idle', message: '' })
+      const formRef = useRef(null)
+      const lastAutoSavedRef = useRef('')
+      const saveChainRef = useRef(Promise.resolve())
+
       useEffect(() => {
         let cancelled = false
         ;(async () => {
           try {
             const value = await api('status')
             if (cancelled) return
+            const initialForm = formFrom(value.settings)
+            formRef.current = initialForm
+            lastAutoSavedRef.current = autoSignature(initialForm)
             setView(value.settings)
-            setForm(formFrom(value.settings))
+            setForm(initialForm)
             setLastUpdate(value.update || null)
             setLoaded(true)
             if (value.settings.baseUrl && value.settings.keyConfigured) {
@@ -180,10 +188,141 @@ window.__ModuleLoader__.load({
         return () => { cancelled = true }
       }, [])
 
+      useEffect(() => {
+        if (!loaded || !form) return undefined
+        const signature = autoSignature(form)
+        if (signature === lastAutoSavedRef.current) return undefined
+        if (!draftValid(form) || needsFreshKey(form)) return undefined
+        const timer = setTimeout(() => {
+          const current = formRef.current
+          if (!current || !draftValid(current) || needsFreshKey(current)) return
+          if (autoSignature(current) === lastAutoSavedRef.current) return
+          persistSnapshot(current, { clearKey: false }).catch(() => {})
+        }, 800)
+        return () => clearTimeout(timer)
+      }, [form, loaded, view && view.baseUrl, view && view.keyConfigured])
+
+      function applyForm(updater) {
+        setForm(current => {
+          const next = typeof updater === 'function' ? updater(current) : updater
+          formRef.current = next
+          return next
+        })
+      }
+
+      function autoSignature(value) {
+        if (!value) return ''
+        return JSON.stringify({
+          baseUrl: String(value.baseUrl || '').trim(),
+          generateModel: String(value.generateModel || '').trim(),
+          editModel: String(value.editModel || '').trim(),
+          defaultSize: value.defaultSize,
+          defaultQuality: value.defaultQuality,
+          defaultCount: String(value.defaultCount),
+        })
+      }
+
+      function originOf(value) {
+        try {
+          const url = new URL(String(value || '').trim())
+          return url.origin.toLowerCase()
+        } catch {
+          return ''
+        }
+      }
+
+      function draftValid(value) {
+        if (!value) return false
+        const base = String(value.baseUrl || '').trim()
+        if (!base) return false
+        let url
+        try {
+          url = new URL(base)
+        } catch {
+          return false
+        }
+        if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
+        if (url.username || url.password || url.search || url.hash) return false
+        if (!String(value.generateModel || '').trim()) return false
+        if (!String(value.outputDir || '').trim()) return false
+        return true
+      }
+
+      function needsFreshKey(value) {
+        if (!value || !view || !view.keyConfigured) return false
+        if (String(value.apiKey || '').trim()) return false
+        const nextOrigin = originOf(value.baseUrl)
+        const savedOrigin = originOf(view.baseUrl)
+        return Boolean(nextOrigin && savedOrigin && nextOrigin !== savedOrigin)
+      }
+
+      function persistSnapshot(snapshot, options = {}) {
+        const source = snapshot || formRef.current
+        const typedKey = String(source.apiKey || '').trim()
+        const payload = {
+          baseUrl: String(source.baseUrl || '').trim(),
+          generateModel: String(source.generateModel || '').trim(),
+          editModel: String(source.editModel || '').trim(),
+          outputDir: String(source.outputDir || '').trim(),
+          defaultSize: source.defaultSize,
+          defaultQuality: source.defaultQuality,
+          defaultCount: Number(source.defaultCount) || 1,
+        }
+        if (typedKey) payload.apiKey = typedKey
+        const run = saveChainRef.current.then(async () => {
+          setSaveStatus({ state: 'saving', message: '' })
+          const value = await api('settings.save', payload)
+          setView(value)
+          setConfirmClear(false)
+          if (typedKey) {
+            applyForm(current => {
+              let next = current
+              if (options.clearKey === true && String(current.apiKey || '').trim() === typedKey) {
+                next = { ...next, apiKey: '' }
+              }
+              if (next.keyOriginMismatch) next = { ...next, keyOriginMismatch: false, keyConfigured: true }
+              return next
+            })
+          } else if (formRef.current && formRef.current.keyOriginMismatch) {
+            applyForm(current => ({ ...current, keyOriginMismatch: false }))
+          }
+          lastAutoSavedRef.current = autoSignature(source)
+          setSaveStatus({ state: 'saved', message: '' })
+          return value
+        })
+        const tracked = run.catch(saveError => {
+          setSaveStatus({ state: 'error', message: messageOf(saveError) })
+          throw saveError
+        })
+        saveChainRef.current = tracked.catch(() => {})
+        return tracked
+      }
+
+      function flushAutoSaveOnBlur() {
+        const current = formRef.current
+        if (!current || !draftValid(current) || needsFreshKey(current)) return
+        if (autoSignature(current) === lastAutoSavedRef.current) return
+        persistSnapshot(current, { clearKey: false }).catch(() => {})
+      }
+
+      function saveApiKeyOnBlur() {
+        const current = formRef.current
+        if (!current) return
+        if (!String(current.apiKey || '').trim()) return
+        if (!draftValid(current)) return
+        persistSnapshot(current, { clearKey: true }).catch(() => {})
+      }
+
+      function saveOutputDirOnBlur() {
+        const current = formRef.current
+        if (!current || !draftValid(current) || needsFreshKey(current)) return
+        persistSnapshot(current, { clearKey: false }).catch(() => {})
+      }
+
       function setField(key) {
         return event => {
           const value = event && event.target ? event.target.value : event
-          setForm(current => ({ ...current, [key]: value }))
+          applyForm(current => ({ ...current, [key]: value }))
         }
       }
 
@@ -202,21 +341,7 @@ window.__ModuleLoader__.load({
       async function save() {
         await run('save', async () => {
           setNotice(null)
-          const payload = {
-            baseUrl: form.baseUrl,
-            generateModel: form.generateModel,
-            editModel: form.editModel,
-            outputDir: form.outputDir,
-            defaultSize: form.defaultSize,
-            defaultQuality: form.defaultQuality,
-            defaultCount: Number(form.defaultCount) || 1,
-          }
-          const typedKey = form.apiKey.trim()
-          if (typedKey) payload.apiKey = typedKey
-          const value = await api('settings.save', payload)
-          setView(value)
-          setForm(current => ({ ...current, ...formFrom(value), apiKey: '' }))
-          setConfirmClear(false)
+          await persistSnapshot(formRef.current || form, { clearKey: true })
           setNotice({ kind: 'ok', text: '设置已保存。之后的请求会使用新的地址、模型和输出文件夹。' })
         })
       }
@@ -224,12 +349,27 @@ window.__ModuleLoader__.load({
       async function testConnection() {
         await run('test', async () => {
           setNotice(null)
-          const payload = { baseUrl: form.baseUrl }
-          const typedKey = form.apiKey.trim()
+          const snapshot = formRef.current || form
+          const payload = { baseUrl: snapshot.baseUrl }
+          const typedKey = String(snapshot.apiKey || '').trim()
           if (typedKey) payload.apiKey = typedKey
           const value = await api('settings.test', payload)
           setModels(Array.isArray(value.models) ? value.models : [])
-          setNotice({ kind: 'ok', text: value.message + (value.warning ? '\n' + value.warning : '') })
+          let saveNote = ''
+          let saveFailed = false
+          if (draftValid(snapshot)) {
+            try {
+              await persistSnapshot(snapshot, { clearKey: true })
+              saveNote = '\n连接信息已自动保存。'
+            } catch (saveError) {
+              saveFailed = true
+              saveNote = '\n连接成功，但设置未保存：' + messageOf(saveError)
+            }
+          }
+          setNotice({
+            kind: saveFailed ? 'error' : 'ok',
+            text: value.message + (value.warning ? '\n' + value.warning : '') + saveNote,
+          })
         })
       }
 
@@ -243,7 +383,11 @@ window.__ModuleLoader__.load({
         try {
           const picked = await pickDirectory()
           if (typeof picked === 'string' && picked.trim()) {
-            setForm(current => ({ ...current, outputDir: picked.trim() }))
+            const next = { ...(formRef.current || form), outputDir: picked.trim() }
+            applyForm(next)
+            if (draftValid(next) && !needsFreshKey(next)) {
+              await persistSnapshot(next, { clearKey: false })
+            }
           }
         } catch (pickError) {
           setError('选择文件夹失败：' + messageOf(pickError))
@@ -261,8 +405,9 @@ window.__ModuleLoader__.load({
           setNotice(null)
           const value = await api('settings.clearKey')
           setView(value)
-          setForm(current => ({ ...current, apiKey: '', keyConfigured: false, keyOriginMismatch: false }))
+          applyForm(current => ({ ...current, apiKey: '', keyConfigured: false, keyOriginMismatch: false }))
           setConfirmClear(false)
+          setSaveStatus({ state: 'idle', message: '' })
           setNotice({ kind: 'ok', text: '已清除保存的 API Key。' })
         })
       }
@@ -318,6 +463,7 @@ window.__ModuleLoader__.load({
             className: 'phimg-input',
             value,
             onChange: setField(field),
+            onBlur: flushAutoSaveOnBlur,
             placeholder,
             spellCheck: false,
           }),
@@ -328,8 +474,9 @@ window.__ModuleLoader__.load({
               value: inList ? value : '',
               'aria-label': label + '：从已读取的模型中选择',
               onChange: event => {
-                if (event.target.value) setForm(current => ({ ...current, [field]: event.target.value }))
+                if (event.target.value) applyForm(current => ({ ...current, [field]: event.target.value }))
               },
+              onBlur: flushAutoSaveOnBlur,
             },
               inList ? null : h('option', { value: '' }, '从已读取的模型中选择…'),
               models.map(id => h('option', { key: id, value: id }, id)),
@@ -350,10 +497,10 @@ window.__ModuleLoader__.load({
         h('section', { className: 'phimg-card' },
           h('h3', null, 'new-api 服务'),
           h(Field, { label: '服务地址', hint: '填写到版本前缀为止，例如 https://your-new-api.example.com/v1。插件只拼接 models、images/generations 和 images/edits。' },
-            h('input', { className: 'phimg-input', type: 'url', value: form.baseUrl, onChange: setField('baseUrl'), placeholder: 'https://your-new-api.example.com/v1', spellCheck: false }),
+            h('input', { className: 'phimg-input', type: 'url', value: form.baseUrl, onChange: setField('baseUrl'), onBlur: flushAutoSaveOnBlur, placeholder: 'https://your-new-api.example.com/v1', spellCheck: false }),
           ),
           h(Field, { label: 'API Key', hint: hasStoredKey ? '已保存到 DSH 凭据服务；界面不会读回明文。留空表示保持不变。' : (form.keyOriginMismatch ? '服务地址主机已变化，需要重新输入该服务的 API Key。' : '仅保存在本机 DSH 凭据中，不会写入插件数据、日志或浏览器存储。') },
-            h('input', { className: 'phimg-input', type: 'password', value: form.apiKey, onChange: setField('apiKey'), placeholder: hasStoredKey ? '已配置（留空保持不变）' : '粘贴 new-api 的 API Key', autoComplete: 'off', spellCheck: false }),
+            h('input', { className: 'phimg-input', type: 'password', value: form.apiKey, onChange: setField('apiKey'), onBlur: saveApiKeyOnBlur, placeholder: hasStoredKey ? '已配置（留空保持不变）' : '粘贴 new-api 的 API Key', autoComplete: 'off', spellCheck: false }),
           ),
           h('div', { className: 'phimg-grid' },
             modelField('generateModel', '生成模型', models.length ? '可以直接输入，或从下方已读取的模型下拉选择。' : '可以直接输入，或先检测连接获取模型列表。', '例如 gpt-image-1'),
@@ -373,24 +520,24 @@ window.__ModuleLoader__.load({
           h('div', { className: 'phimg-field' },
             h('span', null, '输出文件夹'),
             h('div', { className: 'phimg-pick-row' },
-              h('input', { className: 'phimg-input', value: form.outputDir, onChange: setField('outputDir'), placeholder: '例如 D:\\Images 或 ~/Pictures/ph-dsh-image', spellCheck: false, 'aria-label': '输出文件夹' }),
+              h('input', { className: 'phimg-input', value: form.outputDir, onChange: setField('outputDir'), onBlur: saveOutputDirOnBlur, placeholder: '例如 D:\\Images 或 ~/Pictures/ph-dsh-image', spellCheck: false, 'aria-label': '输出文件夹' }),
               h('button', { className: 'phimg-btn', type: 'button', onClick: chooseOutputFolder, disabled: Boolean(busy) }, busy === 'pick' ? '选择中…' : '选择文件夹'),
             ),
             h('span', { className: 'phimg-muted' }, '生成和修改结果会自动复制到这里，每次新建文件，不覆盖旧图。插件内部仍保留一份原图用于历史和画布；文件夹不可写时结果不会丢失，可以稍后重新导出。'),
           ),
           h('div', { className: 'phimg-grid-3' },
             h(Field, { label: '默认尺寸' },
-              h('select', { className: 'phimg-select', value: form.defaultSize, onChange: setField('defaultSize') },
+              h('select', { className: 'phimg-select', value: form.defaultSize, onChange: setField('defaultSize'), onBlur: flushAutoSaveOnBlur },
                 (view.sizes || []).map(size => h('option', { key: size, value: size }, size)),
               ),
             ),
             h(Field, { label: '默认质量' },
-              h('select', { className: 'phimg-select', value: form.defaultQuality, onChange: setField('defaultQuality') },
+              h('select', { className: 'phimg-select', value: form.defaultQuality, onChange: setField('defaultQuality'), onBlur: flushAutoSaveOnBlur },
                 (view.qualities || []).map(quality => h('option', { key: quality, value: quality }, quality)),
               ),
             ),
             h(Field, { label: '默认数量' },
-              h('select', { className: 'phimg-select', value: String(form.defaultCount), onChange: setField('defaultCount') },
+              h('select', { className: 'phimg-select', value: String(form.defaultCount), onChange: setField('defaultCount'), onBlur: flushAutoSaveOnBlur },
                 [1, 2, 3, 4].map(count => h('option', { key: count, value: String(count) }, String(count))),
               ),
             ),
@@ -398,7 +545,16 @@ window.__ModuleLoader__.load({
           view.warnings && view.warnings.length ? h(Banner, { kind: 'warn', text: view.warnings.join('\n') }) : null,
           h('div', { className: 'phimg-actions' },
             h('button', { className: 'phimg-btn phimg-btn-primary', type: 'button', onClick: save, disabled: Boolean(busy), onClickCapture: undefined }, busy === 'save' ? '保存中…' : '保存设置'),
-            h('span', { className: 'phimg-muted' }, '修改只影响之后的请求，进行中的任务沿用开始时的地址、模型和文件夹。'),
+            h('span', {
+              className: 'phimg-muted',
+              style: saveStatus.state === 'error' ? { color: 'var(--dsw-alias-state-error-primary)' } : undefined,
+            }, saveStatus.state === 'saving'
+              ? '正在保存…'
+              : saveStatus.state === 'saved'
+                ? '已保存；修改会自动生效'
+                : saveStatus.state === 'error'
+                  ? '保存失败：' + saveStatus.message
+                  : '修改会自动保存；进行中的任务沿用开始时的地址、模型和文件夹。'),
           ),
         ),
 

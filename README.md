@@ -23,6 +23,8 @@ Open **Settings → Image**:
 3. Choose generation and edit model IDs. Use **Test connection** to populate model suggestions from `/models`.
 4. Choose the output folder.
 
+Settings save automatically (including the model selection and the API key when its field loses focus), and reopening the page restores those saved values.
+
 See [docs/DETAIL.md](docs/DETAIL.md) for behavior, limitations, and recovery details.
 
 ## Chat tools
