@@ -64,6 +64,9 @@ async function startMock(assets) {
     videoCreateDelayMs: 0,
     videoCreateInFlight: 0,
     maxVideoCreateConcurrency: 0,
+    // Outcomes consumed in creation order: the provider task for the next POST /v1/videos
+    // returns this payload from its 2nd poll onward (default: completed).
+    nextCreateOutcomes: [],
     otherCalls: [],
   }
   const sendJson = (res, status, value) => {
@@ -118,7 +121,7 @@ async function startMock(assets) {
           }
           state.nextTask += 1
           const id = `prov-${state.nextTask}`
-          state.tasks.set(id, { polls: 0 })
+          state.tasks.set(id, { polls: 0, outcome: state.nextCreateOutcomes.shift() || null })
           state.videoCreates.push({
             headers: req.headers,
             contentType,
@@ -159,7 +162,8 @@ async function startMock(assets) {
           sendJson(res, 200, { id: taskId, object: 'video', model: 'muse-video-2.0', status: 'in_progress', progress: 50 })
           return
         }
-        sendJson(res, 200, { id: taskId, object: 'video', model: 'muse-video-2.0', status: 'completed', progress: 100, delivery_status: 'ready' })
+        const outcome = task.outcome || { status: 'completed', progress: 100, delivery_status: 'ready' }
+        sendJson(res, 200, { id: taskId, object: 'video', model: 'muse-video-2.0', ...outcome })
         return
       }
       state.otherCalls.push({ method, pathname })
@@ -303,6 +307,17 @@ async function approvedThreeShotProject(videoStudio, title) {
   const approved = await videoStudio.approveImages({ projectId: created.id })
   assert.equal(approved.stage, 'images_approved')
   assert.equal(approved.shots.every(shot => shot.image.status === 'ready' && !shot.image.stale), true)
+  return approved
+}
+
+async function approvedSingleShotProject(videoStudio, title) {
+  const created = await videoStudio.createProject({ sessionId: SESSION, title, sourceText: SHORT_STORY })
+  assert.equal(created.shots.length, 1)
+  await videoStudio.approveScript({ projectId: created.id })
+  const board = await uploadFixturePng(videoStudio, created.id)
+  await videoStudio.setShotImage({ projectId: created.id, shotId: created.shots[0].id, mediaId: board.media.id })
+  const approved = await videoStudio.approveImages({ projectId: created.id })
+  assert.equal(approved.stage, 'images_approved')
   return approved
 }
 
@@ -1261,4 +1276,161 @@ test('failed clip retry: preview marks only the failed shot, generateClips creat
   assert.deepEqual(clipState(waited2.project.shots.find(shot => shot.id === seeded2.readyShot.id)), readyBefore2)
   assert.deepEqual(clipState(waited2.project.shots.find(shot => shot.id === seeded2.activeShot.id)), activeBefore2)
   assertNoSecrets(waited2.project, 'explicit retry project')
+})
+
+test('auto-retry: provider failure on the first task is retried automatically and waitForProjectClips downloads the retry', async t => {
+  const { videoStudio, mock } = await setup(t)
+  mock.state.nextCreateOutcomes.push({
+    status: 'failed',
+    error: { code: 'video_generation_failed', message: 'mock provider transient failure' },
+  })
+  const project = await approvedSingleShotProject(videoStudio, 'Auto Retry Shot')
+  const shot = project.shots[0]
+  const started = await videoStudio.generateClips({ projectId: project.id, confirmPaid: true })
+  assert.equal(started.tasks.length, 1, 'initial submit must create one task record')
+  const firstTask = started.tasks[0]
+  assert.equal(firstTask.attempt, 1)
+  assert.equal(firstTask.maxAttempts, 3, 'default maxAttempts = 1 attempt + 2 auto retries')
+  assert.equal(firstTask.parentTaskId, null)
+  assert.equal(firstTask.shotId, shot.id)
+  assert.equal(started.shots[0].clip.taskRecordId, firstTask.id)
+  assert.equal(mock.state.videoCreates.length, 1, 'initial submit posts once')
+  assert.equal(mock.state.nextCreateOutcomes.length, 0, 'the failed outcome must be consumed by the first provider task')
+
+  // No second generateClips call: waiting must drive the auto-retry and the download.
+  const waited = await videoStudio.waitForProjectClips({ projectId: project.id, intervalMs: 500, timeoutSeconds: 30 })
+  assert.equal(waited.timedOut, false, 'waitForProjectClips timed out')
+  assert.equal(mock.state.videoCreates.length, 2, 'auto-retry must create exactly one new provider task (2 provider POSTs total)')
+  const createdCallA = mock.state.videoCreates[0]
+  const createdCallB = mock.state.videoCreates[1]
+  assert.notEqual(createdCallA.taskId, createdCallB.taskId)
+  assert.equal(createdCallB.headers.authorization, `Bearer ${KEY_VIDEO}`)
+  assert.ok(createdCallB.utf8.includes(shot.videoPrompt.slice(0, 24)), 'retry provider payload must carry the same shot prompt')
+
+  const done = waited.project
+  assert.equal(done.tasks.length, 2, 'old failed task record is preserved and the retry task is appended')
+  const oldTask = done.tasks.find(task => task.id === firstTask.id)
+  assert.ok(oldTask, 'old failed task record must be preserved')
+  assert.equal(oldTask.status, 'failed')
+  assert.equal(oldTask.attempt, 1)
+  assert.equal(oldTask.maxAttempts, 3)
+  assert.equal(oldTask.parentTaskId, null)
+  assert.equal(oldTask.error.code, 'video_generation_failed')
+  assert.equal(oldTask.error.message, 'mock provider transient failure')
+  assert.equal(oldTask.providerTaskId, createdCallA.taskId)
+  const newTask = done.tasks.find(task => task.id !== firstTask.id)
+  assert.ok(newTask, 'retry task record must be appended')
+  assert.equal(newTask.parentTaskId, firstTask.id, 'retry task must chain parentTaskId to the failed task')
+  assert.equal(newTask.attempt, 2)
+  assert.equal(newTask.maxAttempts, 3)
+  assert.equal(newTask.shotId, shot.id)
+  assert.equal(newTask.providerTaskId, createdCallB.taskId)
+  assert.equal(newTask.status, 'completed')
+  assert.ok(newTask.outputFile, 'retry task must record the downloaded output file')
+  assert.equal(newTask.prompt, firstTask.prompt, 'retry must rebuild the same prompt')
+  assert.equal(newTask.duration, firstTask.duration)
+  assert.deepEqual(done.tasks.map(task => task.id), [firstTask.id, newTask.id], 'task order: old failed record then retry record')
+  assert.equal(done.tasks.some(task => task.parentTaskId === newTask.id), false, 'a successful retry must not spawn further tasks')
+
+  const doneShot = done.shots[0]
+  assert.equal(doneShot.clip.status, 'ready')
+  assert.equal(doneShot.clip.taskRecordId, newTask.id, 'shot.clip must point at the retry task')
+  assert.ok(doneShot.clip.mediaId)
+  const media = done.media.find(item => item.id === doneShot.clip.mediaId)
+  assert.ok(media, 'retry clip media record must exist')
+  assert.equal(media.role, 'clip')
+  assert.equal(media.kind, 'video')
+  assert.ok(media.file.startsWith('clips/'), `retry clip must be stored under clips/, got ${media.file}`)
+  const clipPath = join(done.folder, media.file)
+  assert.equal(existsSync(clipPath), true)
+  const info = await probeMedia(clipPath)
+  assert.equal(info.hasVideo, true)
+  assert.equal(info.hasAudio, true)
+  assert.equal(done.timeline.clips.length, 1)
+  assert.equal(done.stage, 'clips_ready')
+  assert.equal(mock.state.videoContentCalls.filter(call => call.method === 'GET' && call.taskId === createdCallB.taskId).length, 1, 'retry task content must be downloaded once')
+  assert.equal(mock.state.videoContentCalls.filter(call => call.taskId === createdCallA.taskId).length, 0, 'failed task content must never be downloaded')
+  assertNoSecrets(done, 'auto-retry project')
+})
+
+test('auto-retry: autoRetries:0 and non-retryable provider error codes leave the shot failed after one create', async t => {
+  const { videoStudio, mock } = await setup(t)
+
+  // ----- autoRetries:0 -> single attempt, failed shot, no second provider task -----
+  mock.state.nextCreateOutcomes.push({
+    status: 'failed',
+    error: { code: 'video_generation_failed', message: 'mock provider failure' },
+  })
+  const p1 = await approvedSingleShotProject(videoStudio, 'No Auto Retry Shot')
+  const started1 = await videoStudio.generateClips({ projectId: p1.id, confirmPaid: true, autoRetries: 0 })
+  assert.equal(mock.state.videoCreates.length, 1)
+  assert.equal(started1.tasks.length, 1)
+  assert.equal(started1.tasks[0].attempt, 1)
+  assert.equal(started1.tasks[0].maxAttempts, 1, 'autoRetries:0 means maxAttempts=1')
+  const waited1 = await videoStudio.waitForProjectClips({ projectId: p1.id, intervalMs: 500, timeoutSeconds: 20 })
+  assert.equal(waited1.timedOut, false, 'waitForProjectClips should settle once the only task has failed')
+  assert.equal(mock.state.videoCreates.length, 1, 'autoRetries:0 must not create a second provider task')
+  const failedProject1 = waited1.project
+  assert.equal(failedProject1.tasks.length, 1, 'no retry task record may be created with autoRetries:0')
+  const failedTask1 = failedProject1.tasks[0]
+  assert.equal(failedTask1.id, started1.tasks[0].id)
+  assert.equal(failedTask1.status, 'failed')
+  assert.equal(failedTask1.attempt, 1)
+  assert.equal(failedTask1.maxAttempts, 1)
+  assert.equal(failedTask1.parentTaskId, null)
+  assert.equal(failedTask1.providerTaskId, mock.state.videoCreates[0].taskId)
+  assert.equal(failedTask1.error.code, 'video_generation_failed')
+  const failedShot1 = failedProject1.shots[0]
+  assert.equal(failedShot1.clip.status, 'failed')
+  assert.equal(failedShot1.clip.taskRecordId, failedTask1.id)
+  assert.equal(failedShot1.clip.mediaId, null)
+  assert.ok(
+    failedShot1.clip.error.includes('已自动重试 0 次仍失败'),
+    `expected exhausted-retries message, got: ${failedShot1.clip.error}`,
+  )
+  assert.ok(failedShot1.clip.error.includes('mock provider failure'), `expected provider message, got: ${failedShot1.clip.error}`)
+  assert.equal(failedProject1.tasks.some(task => task.parentTaskId === failedTask1.id), false, 'no child retry task may exist')
+  assert.equal(mock.state.videoContentCalls.filter(call => call.taskId === failedTask1.providerTaskId).length, 0, 'failed task must not be downloaded')
+  assert.equal(mock.state.tasks.size, 1, 'provider received exactly one create request')
+
+  // ----- non-retryable provider error code (content_policy) -> no retry despite remaining attempts -----
+  const createsBefore2 = mock.state.videoCreates.length
+  mock.state.nextCreateOutcomes.push({
+    status: 'failed',
+    error: { code: 'content_policy', message: 'prompt rejected by content policy' },
+  })
+  const p2 = await approvedSingleShotProject(videoStudio, 'Content Policy Shot')
+  const started2 = await videoStudio.generateClips({ projectId: p2.id, confirmPaid: true })
+  assert.equal(mock.state.videoCreates.length, createsBefore2 + 1, 'initial submit posts once')
+  assert.equal(started2.tasks.length, 1)
+  assert.equal(started2.tasks[0].attempt, 1)
+  assert.equal(started2.tasks[0].maxAttempts, 3, 'default retries are configured but must not be used for non-retryable errors')
+  const waited2 = await videoStudio.waitForProjectClips({ projectId: p2.id, intervalMs: 500, timeoutSeconds: 20 })
+  assert.equal(waited2.timedOut, false, 'waitForProjectClips should settle once the non-retryable task has failed')
+  assert.equal(mock.state.videoCreates.length, createsBefore2 + 1, 'content_policy failure must not trigger an auto-retry create')
+  const failedProject2 = waited2.project
+  assert.equal(failedProject2.tasks.length, 1, 'non-retryable failure must not append a retry task record')
+  const failedTask2 = failedProject2.tasks[0]
+  assert.equal(failedTask2.id, started2.tasks[0].id)
+  assert.equal(failedTask2.status, 'failed')
+  assert.equal(failedTask2.error.code, 'content_policy')
+  assert.equal(failedTask2.attempt, 1)
+  assert.equal(failedTask2.maxAttempts, 3)
+  assert.equal(failedTask2.parentTaskId, null)
+  const failedShot2 = failedProject2.shots[0]
+  assert.equal(failedShot2.clip.status, 'failed')
+  assert.equal(failedShot2.clip.taskRecordId, failedTask2.id)
+  assert.equal(failedShot2.clip.mediaId, null)
+  assert.ok(
+    failedShot2.clip.error.includes('该错误不适合自动重试'),
+    `expected non-retryable message, got: ${failedShot2.clip.error}`,
+  )
+  assert.ok(
+    failedShot2.clip.error.includes('prompt rejected by content policy'),
+    `expected provider message, got: ${failedShot2.clip.error}`,
+  )
+  assert.equal(failedProject2.tasks.some(task => task.parentTaskId === failedTask2.id), false, 'no child retry task may exist')
+  assert.equal(mock.state.tasks.size, createsBefore2 + 1, 'only the two initial provider tasks exist (one per project), no retry task')
+  assert.equal(mock.state.videoContentCalls.filter(call => call.taskId === failedTask2.providerTaskId).length, 0, 'non-retryable failed task must not be downloaded')
+  assertNoSecrets(failedProject2, 'non-retryable failure project')
 })

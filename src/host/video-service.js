@@ -61,6 +61,9 @@ const RENDER_LIMIT = 50
 const MAX_UPLOAD_BYTES = 45 * 1024 * 1024
 const MAX_VIDEO_URL_BYTES = 2 * 1024 * 1024 * 1024
 const POLL_THROTTLE_MS = 1500
+const DEFAULT_AUTO_RETRIES = 2
+const AUTO_RETRY_MAX = 5
+const NON_RETRYABLE_VIDEO_CODES = /content[_-]?policy|policy|moderation|safety|invalid|forbidden|auth|permission|quota|insufficient/i
 const KNOWN_MODES = ['text_to_video', 'image_to_video', 'first_last', 'reference', 'edit', 'extend']
 
 function now() {
@@ -1346,6 +1349,8 @@ export class VideoStudio {
       if (!project.approvals.imagesAt) fail('IMAGES_NOT_APPROVED', '请先确认分镜图片，再生成视频')
       const selected = this.selectedShots(project, input.shotIds)
       const style = project.script.style
+      const autoRetries = Math.round(num(input.autoRetries, DEFAULT_AUTO_RETRIES, 0, AUTO_RETRY_MAX))
+      const maxAttempts = 1 + autoRetries
       const list = []
       for (const { shot } of selected) {
         if (['creating', 'queued', 'in_progress'].includes(shot.clip?.status)) continue
@@ -1383,6 +1388,11 @@ export class VideoStudio {
           resolution: payload.resolution || style.resolution,
           mode,
           estimatedCostUsd: cost.usd,
+          attempt: 1,
+          maxAttempts,
+          parentTaskId: null,
+          referenceVideoMediaId: input.referenceVideos?.[shot.id] || input.referenceVideoMediaId || null,
+          lastFrameMediaId: input.lastFrames?.[shot.id] || input.lastFrameMediaId || null,
           createdAt: stamp,
           updatedAt: stamp,
           error: null,
@@ -1403,6 +1413,7 @@ export class VideoStudio {
           error: '',
           stale: false,
           startedAt: stamp,
+          autoRetry: false,
         }
         list.push({ projectId, recordId: record.id, shotId: shot.id, payload, files, runtime })
       }
@@ -1571,6 +1582,135 @@ export class VideoStudio {
     }
   }
 
+  async maybeAutoRetryTask(project, failedTask, shot, runtime) {
+    if (!shot || shot.clip?.taskRecordId !== failedTask.id || shot.clip?.stale) return false
+    const maxAttempts = Number.isInteger(failedTask.maxAttempts) ? failedTask.maxAttempts : 1 + DEFAULT_AUTO_RETRIES
+    const attempt = Number.isInteger(failedTask.attempt) ? failedTask.attempt : 1
+    const errorCode = String(failedTask.error?.code || '')
+    const baseMessage = failedTask.error?.message || '视频生成失败'
+    if (NON_RETRYABLE_VIDEO_CODES.test(errorCode)) {
+      shot.clip.status = 'failed'
+      shot.clip.error = `${baseMessage}（该错误不适合自动重试，请检查素材、提示词或账户权限）`
+      return false
+    }
+    if (attempt >= maxAttempts) {
+      shot.clip.status = 'failed'
+      shot.clip.error = `${baseMessage}（已自动重试 ${maxAttempts - 1} 次仍失败）`
+      return false
+    }
+    const mode = failedTask.mode || 'image_to_video'
+    let files
+    let payload
+    try {
+      const retryInput = {
+        referenceVideoMediaId: failedTask.referenceVideoMediaId || null,
+        lastFrameMediaId: failedTask.lastFrameMediaId || null,
+      }
+      files = await this.buildProjectClipMaterials(project, shot, { mode, input: retryInput })
+      this.validateStandaloneMaterialLimits(files, [], [], [])
+      const prompt = failedTask.prompt || shot.videoPrompt
+      const payloadInput = {
+        model: runtime.model || failedTask.model || this.settings().videoModel,
+        prompt,
+        duration: failedTask.duration || shot.duration,
+        aspect_ratio: failedTask.aspectRatio || project.script.style.aspectRatio,
+        resolution: failedTask.resolution || project.script.style.resolution,
+      }
+      if (mode === 'edit' || mode === 'extend') payloadInput.video_mode = mode
+      payload = buildVideoPayload(payloadInput, { files })
+    } catch (error) {
+      shot.clip.status = 'failed'
+      shot.clip.error = `${baseMessage}（自动重试准备失败：${error instanceof Error ? error.message : String(error)}）`
+      return false
+    }
+    const stamp = now()
+    const cost = estimateVideoCost(payload.duration, runtime.pricePerSecond || this.settings().videoPricePerSecond || 0.15)
+    const record = {
+      ...failedTask,
+      id: newId('task-'),
+      providerTaskId: null,
+      status: 'creating',
+      progress: 0,
+      deliveryStatus: null,
+      model: payload.model,
+      prompt: payload.prompt,
+      duration: payload.duration,
+      aspectRatio: payload.aspect_ratio || failedTask.aspectRatio || project.script.style.aspectRatio,
+      resolution: payload.resolution || failedTask.resolution,
+      estimatedCostUsd: cost.usd,
+      attempt: attempt + 1,
+      maxAttempts,
+      parentTaskId: failedTask.id,
+      createdAt: stamp,
+      updatedAt: stamp,
+      error: null,
+      outcomeUnknown: false,
+      pollError: '',
+      downloadError: '',
+      mediaId: null,
+      outputFile: '',
+      outputPath: '',
+      downloadedAt: null,
+      lastPolledAtMs: 0,
+      lastDownloadAttemptAtMs: 0,
+    }
+    project.tasks.push(record)
+    shot.clip = {
+      status: 'creating',
+      taskRecordId: record.id,
+      mediaId: null,
+      mode,
+      prompt: payload.prompt,
+      error: '',
+      stale: false,
+      startedAt: stamp,
+      autoRetry: true,
+      attempt: attempt + 1,
+      maxAttempts,
+    }
+    await this.persist(project)
+    try {
+      const created = await createVideoTask({
+        baseUrl: runtime.baseUrl,
+        apiKey: runtime.apiKey,
+        payload,
+        files,
+      })
+      const status = ['queued', 'in_progress', 'completed', 'failed'].includes(created.status) ? created.status : 'queued'
+      record.providerTaskId = created.id
+      record.status = status
+      record.progress = Number.isFinite(created.progress) ? created.progress : 0
+      record.deliveryStatus = typeof created.delivery_status === 'string' ? created.delivery_status : null
+      record.updatedAt = now()
+      shot.clip.status = status
+      shot.clip.error = status === 'failed' ? '视频生成失败' : ''
+      await this.persist(project)
+      if (status === 'failed') {
+        const err = created.error && typeof created.error === 'object' ? created.error : {}
+        record.error = {
+          code: typeof err.code === 'string' ? err.code : 'video_generation_failed',
+          message: typeof err.message === 'string' ? err.message : '视频生成失败',
+        }
+        shot.clip.error = record.error.message
+        await this.persist(project)
+        return await this.maybeAutoRetryTask(project, record, shot, runtime)
+      }
+      return true
+    } catch (error) {
+      const code = error instanceof ImageError ? error.code : 'VIDEO_CREATE_FAILED'
+      const message = error instanceof Error ? error.message : String(error)
+      const unknown = ['VIDEO_CREATE_UNKNOWN', 'PROVIDER_TIMEOUT', 'PROVIDER_NETWORK', 'CANCELLED'].includes(code)
+      record.status = unknown ? 'create_unknown' : 'failed'
+      record.outcomeUnknown = unknown
+      record.error = { code, message }
+      record.updatedAt = now()
+      shot.clip.status = unknown ? 'unknown' : 'failed'
+      shot.clip.error = `自动重试提交失败：${message}`
+      await this.persist(project)
+      return false
+    }
+  }
+
   async syncProject(projectId) {
     this.applyMediaToolSettings()
     return await this.withProject(projectId, async project => {
@@ -1658,6 +1798,9 @@ export class VideoStudio {
           const before = JSON.stringify([task.status, task.progress, task.deliveryStatus])
           this.applyTaskData(project, task, data)
           task.pollError = ''
+          if (data.status === 'failed') {
+            await this.maybeAutoRetryTask(project, task, shot, runtime)
+          }
           if (task.status === 'completed' && (task.deliveryStatus === null || task.deliveryStatus === 'ready')) {
             try {
               await this.finalizeTaskDownload(project, task, runtime)
