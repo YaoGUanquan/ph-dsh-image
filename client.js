@@ -2662,6 +2662,9 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
       const [timelineError, setTimelineError] = useState('')
       const [assetWarnings, setAssetWarnings] = useState([])
       const [assetsBusy, setAssetsBusy] = useState(false)
+      const [audit, setAudit] = useState(null)
+      const syncBlocked = useRef(false)
+      syncBlocked.current = Boolean(busy || uploading || assetsBusy)
       const [vfxCatalog, setVfxCatalog] = useState(null)
       const [vfxUnavailable, setVfxUnavailable] = useState(false)
       const [vfxCategory, setVfxCategory] = useState('')
@@ -2714,6 +2717,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
           clipPreviewSigRef.current = ''
           setClipPreview(null)
         }
+        if (!opts.force && draftProjectRef.current === next.id && draftDirtyRef.current) return
         const nextDraft = next.script ? cloneJson(next.script) : null
         if (!nextDraft) {
           draftRef.current = null
@@ -3637,43 +3641,42 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         return () => { cancelled = true }
       }, [sessionId])
 
-      // Continuous real-time sync: poll the selected project every ~1.75s while mounted/visible,
-      // refresh the project list every ~4 polls, and auto-select the latest project created from chat.
+      // A single timer owns the next refresh. Hidden tabs do not wake up.
       useEffect(() => {
-        if (!sessionId) return undefined
+        if (!sessionId || !loaded) return undefined
         let cancelled = false
         let timer = null
         let ticks = 0
         let polling = false
+        const page = typeof document !== 'undefined' ? document : null
+        const live = () => !cancelled && !page?.hidden
+        const available = () => live() && !syncBlocked.current && !trimRef.current
+        function schedule(delay) {
+          clearTimeout(timer)
+          if (live() && !polling) timer = setTimeout(tick, delay)
+        }
+        const visibility = () => schedule(0)
         async function tick() {
-          if (cancelled) return
-          if (polling) {
-            timer = setTimeout(tick, SYNC_POLL_MS)
-            return
-          }
-          if (typeof document !== 'undefined' && document && document.hidden) {
-            timer = setTimeout(tick, SYNC_POLL_MS)
-            return
-          }
+          if (!available() || polling) return schedule(SYNC_POLL_MS)
           polling = true
           ticks += 1
           try {
-            const currentId = projectRef.current && projectRef.current.id ? projectRef.current.id : ''
-            if (currentId && !trimRef.current) {
+            const before = projectRef.current
+            const currentId = before?.id
+            if (currentId) {
               try {
                 const next = await api('video.project.get', { projectId: currentId })
-                if (!cancelled && projectRef.current && projectRef.current.id === currentId) {
-                  applyProject(next)
+                if (available() && projectRef.current === before) {
+                  if (!next.updatedAt || next.updatedAt !== before.updatedAt || next.stage !== before.stage || next.summary?.pricePerSecond !== before.summary?.pricePerSecond) applyProject(next)
                   setSyncAt(phLocalClock())
                   setSyncError('')
                 }
               } catch (pollError) {
-                if (!cancelled) {
+                if (available() && projectRef.current === before) {
                   const code = pollError && pollError.code ? String(pollError.code) : ''
                   if (code === 'VIDEO_PROJECT_NOT_FOUND' || code === 'NOT_FOUND') {
-                    clearCurrentProjectState('当前视频项目已不存在（可能已被删除），已停止同步。')
-                    const list = await fetchProjectList(sessionId).catch(() => null)
-                    if (list && !cancelled) await autoSelectLatestIfNone(list)
+                    if (draftDirtyRef.current) setSyncError('项目已不存在，未保存的脚本暂留在本地，请复制备份。')
+                    else clearCurrentProjectState('当前视频项目已不存在（可能已被删除），已停止同步。')
                   } else {
                     setSyncError('同步失败：' + messageOf(pollError))
                   }
@@ -3681,21 +3684,26 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
               }
             }
             const hasProject = Boolean(projectRef.current && projectRef.current.id)
-            if (!cancelled && (!hasProject || ticks === 1 || ticks % SYNC_LIST_EVERY === 0)) {
-              const list = await fetchProjectList(sessionId).catch(() => null)
-              if (list && !cancelled && !(projectRef.current && projectRef.current.id)) await autoSelectLatestIfNone(list)
+            if (available() && (!hasProject || ticks % SYNC_LIST_EVERY === 0)) {
+              const list = await api('video.projects.list', { sessionId, all: true }).catch(() => null)
+              if (available() && Array.isArray(list)) {
+                setProjects(list)
+                if (!projectRef.current) await autoSelectLatestIfNone(list, available)
+              }
             }
           } finally {
             polling = false
-            if (!cancelled) timer = setTimeout(tick, SYNC_POLL_MS)
+            schedule(SYNC_POLL_MS)
           }
         }
-        timer = setTimeout(tick, SYNC_POLL_MS)
+        page?.addEventListener('visibilitychange', visibility)
+        schedule(SYNC_POLL_MS)
         return () => {
           cancelled = true
-          if (timer) clearTimeout(timer)
+          page?.removeEventListener('visibilitychange', visibility)
+          clearTimeout(timer)
         }
-      }, [sessionId])
+      }, [sessionId, loaded])
 
       useEffect(() => {
         if (!sessionId || !project || !project.id) return undefined
@@ -3765,14 +3773,14 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         return list
       }
 
-      async function autoSelectLatestIfNone(list) {
+      async function autoSelectLatestIfNone(list, available = () => true) {
         if (projectRef.current && projectRef.current.id) return false
         const rows = Array.isArray(list) ? list : []
         if (!rows.length) return false
         const preferred = rows.find(row => row && row.sessionId === sessionId) || rows[0]
         try {
           const full = await api('video.project.get', { projectId: preferred.id, sync: false })
-          if (projectRef.current && projectRef.current.id) return false
+          if (!available() || projectRef.current?.id) return false
           applyProject(full, { force: true })
           setClipPreview(null)
           setShowNew(false)
@@ -5605,11 +5613,26 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
       function renderTimelineEditor() {
         if (!tlTimeline) return null
         const hasClips = tlClips.length > 0
+        const projectId = project.id
+        const signature = JSON.stringify([projectId, editRevision, phTimelineSignature(tlTimeline)])
+        const report = audit?.signature === signature ? audit.result : null
+        function checkClips() {
+          run('audit', async () => {
+            setAudit(null)
+            try {
+              const result = await api('video.project.audit', { projectId })
+              if (projectRef.current?.id === projectId) setAudit({ signature, result })
+            } catch (e) {
+              if (projectRef.current?.id === projectId) throw e
+            }
+          })
+        }
         const playheadLabelStyle = tlPlayPercent > 82 ? { left: 'auto', right: '4px' } : undefined
         return h('div', { className: 'phvid-tl' },
           h('div', { className: 'phvid-tl-head' },
             h('span', { className: 'phvid-subhead' }, '可视化时间线预览与精修'),
             h('div', { className: 'phvid-tl-assets' },
+              h('button', { className: 'phimg-btn phimg-btn-sm', type: 'button', onClick: checkClips, disabled: !hasClips || !!busy || uploading || assetsBusy, title: '本地分析片段，结果仅供参考，不修改时间线' }, busy === 'audit' ? '检测中…' : '检测衔接与重复'),
               assetsBusy
                 ? h('span', { className: 'phvid-busy', role: 'status' }, '正在生成缩略图/波形…')
                 : tlAssetStatus.missing > 0
@@ -5622,6 +5645,10 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
                     : null,
             ),
           ),
+          report ? h('div', { className: 'phvid-tl-notice', role: 'status' },
+            `本地检测 · ${report.engine === 'rust' ? 'Rust' : 'JS'} · ${report.clipCount} 个片段 · ${report.issues.length} 条提示`,
+            report.issues.map((item, i) => h('div', { key: 'issue' + i }, ({ jump: '衔接', duplicate: '重复', gap: '缺口' }[item.kind] || '提示') + '：' + item.message)),
+            report.warnings.map((message, i) => h('div', { key: 'warn' + i }, '注意：' + message))) : null,
           assetWarnings.length ? h('div', { className: 'phvid-warn', role: 'status' }, '缩略图/波形警告：\n' + assetWarnings.join('\n')) : null,
           timelineError ? h('div', { className: 'phvid-warn error', role: 'alert' }, timelineError) : null,
           timelineNotice ? h('div', { className: 'phvid-tl-notice', role: 'status' }, timelineNotice) : null,
