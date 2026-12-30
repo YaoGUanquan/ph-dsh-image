@@ -12,6 +12,8 @@ async function getJson(url, signal) {
     headers: {
       Accept: 'application/vnd.github+json',
       'User-Agent': 'ph-dsh-image/' + '0.1.0',
+      'Cache-Control': 'no-cache',
+      Pragma: 'no-cache',
     },
     signal,
     redirect: 'follow',
@@ -22,6 +24,10 @@ async function getJson(url, signal) {
     throw error
   }
   return await response.json()
+}
+
+function cacheBust(url) {
+  return `${url}${url.includes('?') ? '&' : '?'}_=${Date.now()}`
 }
 
 function describeFetchError(error) {
@@ -43,7 +49,7 @@ async function fetchLatestManifest() {
   // Public release assets are not subject to the unauthenticated API rate limit
   // and work on networks where api.github.com is slow or blocked.
   try {
-    const raw = await getJson(RELEASE_MANIFEST, AbortSignal.timeout(20000))
+    const raw = await getJson(cacheBust(RELEASE_MANIFEST), AbortSignal.timeout(20000))
     const manifest = validateManifest(raw)
     return { manifest, pageUrl: releasePageUrl(manifest.version) }
   } catch (error) {
@@ -57,7 +63,7 @@ async function fetchLatestManifest() {
       error.code = 'MANIFEST_MISSING'
       throw error
     }
-    const raw = await getJson(asset.browser_download_url, AbortSignal.timeout(20000))
+    const raw = await getJson(cacheBust(asset.browser_download_url), AbortSignal.timeout(20000))
     const manifest = validateManifest(raw)
     return {
       manifest,

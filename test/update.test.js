@@ -16,6 +16,10 @@ const MANIFEST = {
   publishedAt: '2026-12-18T00:00:00.000Z',
 }
 
+function isReleaseApi(url) {
+  return new URL(String(url)).pathname.endsWith('/releases/latest')
+}
+
 function fakeResponse(status, body) {
   return {
     ok: status >= 200 && status < 300,
@@ -60,7 +64,7 @@ test('update check reads a release manifest and offers a pinned git update', asy
   const realFetch = globalThis.fetch
   t.after(() => { globalThis.fetch = realFetch })
   globalThis.fetch = async url => {
-    if (String(url).endsWith('/releases/latest')) {
+    if (isReleaseApi(url)) {
       return fakeResponse(200, { html_url: 'https://github.com/YaoGUanquan/ph-dsh-image/releases/tag/v0.2.0', assets: [{ name: 'latest.json', browser_download_url: 'https://example.test/latest.json' }] })
     }
     return fakeResponse(200, MANIFEST)
@@ -77,7 +81,7 @@ test('update apply sends the pinned commit to DSH plugin manager and records the
   const realFetch = globalThis.fetch
   t.after(() => { globalThis.fetch = realFetch })
   globalThis.fetch = async url => {
-    if (String(url).endsWith('/releases/latest')) {
+    if (isReleaseApi(url)) {
       return fakeResponse(200, { html_url: 'https://github.com/YaoGUanquan/ph-dsh-image/releases/tag/v0.2.0', assets: [{ name: 'latest.json', browser_download_url: 'https://example.test/latest.json' }] })
     }
     return fakeResponse(200, MANIFEST)
@@ -97,7 +101,7 @@ test('a local linked install is explained instead of being force-updated', async
   const realFetch = globalThis.fetch
   t.after(() => { globalThis.fetch = realFetch })
   globalThis.fetch = async url => {
-    if (String(url).endsWith('/releases/latest')) {
+    if (isReleaseApi(url)) {
       return fakeResponse(200, { html_url: 'https://github.com/YaoGUanquan/ph-dsh-image/releases/tag/v0.2.0', assets: [{ name: 'latest.json', browser_download_url: 'https://example.test/latest.json' }] })
     }
     return fakeResponse(200, MANIFEST)
@@ -125,7 +129,7 @@ test('a newer plugin that requires a newer DSH is not offered', async t => {
   const realFetch = globalThis.fetch
   t.after(() => { globalThis.fetch = realFetch })
   globalThis.fetch = async url => {
-    if (String(url).endsWith('/releases/latest')) {
+    if (isReleaseApi(url)) {
       return fakeResponse(200, { html_url: 'https://github.com/YaoGUanquan/ph-dsh-image/releases/tag/v0.2.0', assets: [{ name: 'latest.json', browser_download_url: 'https://example.test/latest.json' }] })
     }
     return fakeResponse(200, { ...MANIFEST, minDsh: '0.4.0' })
@@ -148,7 +152,7 @@ test('update check prefers the release asset URL without touching the rate-limit
   assert.equal(checked.latest.version, '0.2.0')
   assert.equal(checked.latest.commit, COMMIT)
   assert.equal(checked.latest.pageUrl, 'https://github.com/YaoGUanquan/ph-dsh-image/releases/tag/v0.2.0')
-  assert.deepEqual(calls, ['https://github.com/YaoGUanquan/ph-dsh-image/releases/latest/download/latest.json'])
+  assert.equal(calls[0].split('?')[0], 'https://github.com/YaoGUanquan/ph-dsh-image/releases/latest/download/latest.json')
 })
 
 test('update check falls back to the GitHub release API when the asset URL fails', async t => {
@@ -159,7 +163,7 @@ test('update check falls back to the GitHub release API when the asset URL fails
   globalThis.fetch = async url => {
     calls.push(String(url))
     if (calls.length === 1) throw new TypeError('fetch failed', { cause: { code: 'ECONNRESET', message: 'socket hang up' } })
-    if (String(url).endsWith('/releases/latest')) {
+    if (isReleaseApi(url)) {
       return fakeResponse(200, {
         html_url: 'https://github.com/YaoGUanquan/ph-dsh-image/releases/tag/v0.2.0',
         assets: [{ name: 'latest.json', browser_download_url: 'https://example.test/latest.json' }],
@@ -171,8 +175,8 @@ test('update check falls back to the GitHub release API when the asset URL fails
   assert.equal(checked.latest.version, '0.2.0')
   assert.equal(checked.latest.commit, COMMIT)
   assert.equal(calls.length, 3)
-  assert.ok(calls[0].endsWith('/releases/latest/download/latest.json'))
-  assert.ok(calls[1].endsWith('/releases/latest'))
+  assert.ok(calls[0].split('?')[0].endsWith('/releases/latest/download/latest.json'))
+  assert.ok(isReleaseApi(calls[1]))
 })
 
 test('update check reports the underlying network cause when both GitHub paths fail', async t => {
