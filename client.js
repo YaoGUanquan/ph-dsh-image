@@ -374,15 +374,6 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
       }, [])
 
       useEffect(() => {
-        if (!mediaViewer) return undefined
-        function onKeyDown(event) {
-          if (event && (event.key === 'Escape' || event.key === 'Esc')) setMediaViewer(null)
-        }
-        window.addEventListener('keydown', onKeyDown)
-        return () => window.removeEventListener('keydown', onKeyDown)
-      }, [mediaViewer])
-
-      useEffect(() => {
         if (!loaded || !form) return undefined
         const signature = autoSignature(form)
         if (signature === lastAutoSavedRef.current) return undefined
@@ -3372,6 +3363,16 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         loadVfxCatalog()
         return () => { cancelled = true }
       }, [])
+
+      useEffect(() => {
+        if (!mediaViewer) return undefined
+        if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
+        function onKeyDown(event) {
+          if (event && (event.key === 'Escape' || event.key === 'Esc')) setMediaViewer(null)
+        }
+        window.addEventListener('keydown', onKeyDown)
+        return () => window.removeEventListener('keydown', onKeyDown)
+      }, [mediaViewer])
 
       useEffect(() => {
         if (!sessionId) {
