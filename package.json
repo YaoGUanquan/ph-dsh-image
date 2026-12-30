@@ -1,7 +1,7 @@
 {
   "name": "ph-dsh-image",
-  "version": "0.1.4",
-  "description": "Generate images through a user-configured new-api service, refine existing images from chat, and arrange them on an infinite canvas inside DeepSeek Harness.",
+  "version": "0.3.0",
+  "description": "Generate images and scripted multi-shot videos through a user-configured new-api service, edit and dub videos with bundled FFmpeg, and work from chat or the DSH sidebar.",
   "type": "module",
   "private": true,
   "exports": {
