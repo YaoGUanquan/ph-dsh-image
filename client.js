@@ -339,6 +339,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
       const [updateChecked, setUpdateChecked] = useState(false)
       const [lastUpdate, setLastUpdate] = useState(null)
       const [installed, setInstalled] = useState(null)
+      const [videoProjects, setVideoProjects] = useState([])
       const [confirmClear, setConfirmClear] = useState(false)
       const [confirmClearVideo, setConfirmClearVideo] = useState(false)
       const [saveStatus, setSaveStatus] = useState({ state: 'idle', message: '' })
@@ -366,6 +367,9 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
                 if (!cancelled && testResult && Array.isArray(testResult.models)) setModels(testResult.models)
               }).catch(() => {})
             }
+            api('video.projects.list', { sessionId: '', all: true }).then(rows => {
+              if (!cancelled && Array.isArray(rows)) setVideoProjects(rows)
+            }).catch(() => {})
           } catch (loadError) {
             if (!cancelled) setError(messageOf(loadError))
           } finally {
@@ -715,6 +719,60 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         }
       }
 
+      async function refreshVideoProjectList() {
+        const rows = await api('video.projects.list', { sessionId: '', all: true })
+        if (Array.isArray(rows)) setVideoProjects(rows)
+        return rows
+      }
+
+      async function relocateVideoProject(item, mode) {
+        if (!item || !item.id || busy) return
+        setError('')
+        const title = item.title || item.id
+        const current = String(((formRef.current || form) || {}).videoOutputDir || '').trim()
+        let folder = ''
+        let targetMode = 'default'
+        if (mode === 'pick') {
+          if (!pickDirectory) {
+            setError('当前 DSH 环境没有提供文件夹选择器，可以先使用“移动到默认位置”，或在“视频工坊 → 新建项目”里指定位置。')
+            return
+          }
+          setBusy('pickRelocate')
+          try {
+            const picked = await pickDirectory()
+            if (typeof picked === 'string' && picked.trim()) {
+              folder = picked.trim()
+              targetMode = 'custom'
+            }
+          } catch (pickError) {
+            setError('选择文件夹失败：' + messageOf(pickError))
+          } finally {
+            setBusy('')
+          }
+          if (!folder) return
+        }
+        if (targetMode === 'default' && !current) {
+          setError('请先填写“项目默认位置（视频输出文件夹）”。')
+          return
+        }
+        const lines = targetMode === 'default'
+          ? ['将项目「' + title + '」移动到默认项目位置：', current, '', '会在其中创建独立项目文件夹，项目全部素材与成片会一起移动。进行中的视频任务需要先等待结束。']
+          : ['将项目「' + title + '」移动到新文件夹：', folder, '', '项目全部素材与成片会一起移动；目标文件夹必须为空或尚未创建。进行中的视频任务需要先等待结束。']
+        if (typeof window !== 'undefined' && typeof window.confirm === 'function' && !window.confirm(lines.join('\n'))) return
+        await run('relocate:' + item.id + ':' + mode, async () => {
+          setNotice(null)
+          const body = targetMode === 'default'
+            ? { projectId: item.id, mode: 'default' }
+            : { projectId: item.id, mode: 'custom', folder }
+          const result = await api('video.project.relocate', body)
+          await refreshVideoProjectList().catch(() => {})
+          setNotice({
+            kind: 'ok',
+            text: '项目「' + title + '」位置已' + (result && result.relocated === false ? '保持' : '更新') + '为：' + ((result && result.folder) || folder || current),
+          })
+        })
+      }
+
       async function clearKey() {
         if (!confirmClear) {
           setConfirmClear(true)
@@ -955,13 +1013,54 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
                 : null,
             ),
             h('div', { className: 'phimg-field' },
-              h('span', null, '视频输出文件夹'),
+              h('span', null, '项目默认位置（视频输出文件夹）'),
               h('div', { className: 'phimg-pick-row' },
                 h('input', { className: 'phimg-input', value: form.videoOutputDir, onChange: setField('videoOutputDir'), onBlur: saveVideoOutputDirOnBlur, placeholder: '例如 D:\\Videos\\ph-dsh-image', spellCheck: false, 'aria-label': '视频输出文件夹' }),
                 h('button', { className: 'phimg-btn', type: 'button', onClick: chooseVideoOutputFolder, disabled: Boolean(busy) }, busy === 'pickVideo' ? '选择中…' : '选择文件夹'),
               ),
-              h('span', { className: 'phimg-muted' }, '这是新建项目时的默认上级目录（也可在“新建项目”里指定独立项目文件夹）。每个项目的全部素材与成片都保存在各自项目文件夹的 images（分镜图）/ clips（视频片段）/ audio（音频）/ inputs（上传素材）/ frames（缩略图、波形、抽帧）/ renders / final（成片）子目录中。'),
+              h('span', { className: 'phimg-muted' }, '这是新建项目时的默认保存位置（每个项目会在其中自动建立独立子文件夹；也可在“新建项目”里指定其他文件夹）。修改这里只影响之后新建的项目，不会自动移动已有项目——已有项目可在下方逐个移动。每个项目的全部素材与成片都保存在各自项目文件夹的 images（分镜图）/ clips（视频片段）/ audio（音频）/ inputs（上传素材）/ frames（缩略图、波形、抽帧）/ renders / final（成片）子目录中。'),
             ),
+          ),
+          h('div', { className: 'phimg-field', style: { marginTop: '12px' } },
+            h('span', null, '项目位置管理（已有项目）'),
+            h('span', { className: 'phimg-muted' }, '可以在这里把已有视频项目移动到默认项目位置，或选择一个新的空文件夹作为项目的新位置。移动时项目文件夹里的全部素材与成片会一起移动，工程记录和输出路径会自动更新；项目还有正在进行的视频任务时需要等任务结束后再移动。'),
+            h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center', marginTop: '6px' } },
+              h('button', {
+                className: 'phimg-btn phimg-btn-sm',
+                type: 'button',
+                disabled: Boolean(busy),
+                onClick: () => { run('refreshProjects', async () => { await refreshVideoProjectList() }) },
+              }, busy === 'refreshProjects' ? '刷新中…' : '刷新项目列表'),
+              h('span', { className: 'phimg-muted' }, videoProjects.length ? '共 ' + videoProjects.length + ' 个项目（包含其他对话中创建的项目）' : '还没有视频项目'),
+            ),
+            videoProjects.length
+              ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '8px' } },
+                  videoProjects.map(item => {
+                    const relocatingDefault = busy === 'relocate:' + item.id + ':default'
+                    const relocatingPick = busy === 'relocate:' + item.id + ':pick'
+                    return h('div', { key: item.id, style: { border: '1px solid var(--dsw-alias-border-l1)', borderRadius: '7px', padding: '8px 10px' } },
+                      h('div', { style: { fontWeight: 600, fontSize: '12px' } }, item.title || '未命名视频'),
+                      h('div', { className: 'phimg-muted', style: { fontSize: '11px', wordBreak: 'break-all', margin: '2px 0 6px' } }, item.folder || ''),
+                      h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
+                        h('button', {
+                          className: 'phimg-btn phimg-btn-sm',
+                          type: 'button',
+                          onClick: () => relocateVideoProject(item, 'default'),
+                          disabled: Boolean(busy),
+                          title: '移动到上面设置的“项目默认位置（视频输出文件夹）”下，自动建立独立子文件夹',
+                        }, relocatingDefault ? '移动中…' : '移动到默认位置'),
+                        h('button', {
+                          className: 'phimg-btn phimg-btn-sm',
+                          type: 'button',
+                          onClick: () => relocateVideoProject(item, 'pick'),
+                          disabled: Boolean(busy),
+                          title: '选择一个新的空文件夹作为该项目的新位置',
+                        }, relocatingPick ? '移动中…' : '选择新文件夹…'),
+                      ),
+                    )
+                  }),
+                )
+              : null,
           ),
           h('div', { className: 'phimg-grid-3' },
             h(Field, { label: '默认时长（秒）' },
@@ -3412,12 +3511,14 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
             statusPromise.then(statusValue => {
               if (!cancelled && statusValue) setStatus(statusValue)
             })
-            const rows = await api('video.projects.list', { sessionId })
+            const rows = await api('video.projects.list', { sessionId, all: true })
             if (cancelled) return
             const list = Array.isArray(rows) ? rows : []
             setProjects(list)
             if (list.length) {
-              const full = await api('video.project.get', { projectId: list[0].id, sync: false })
+              // 项目列表展示所有对话的项目；启动时优先打开当前对话最近的项目，没有时再打开全部项目中最近的一个。
+              const preferred = list.find(row => row && row.sessionId === sessionId) || list[0]
+              const full = await api('video.project.get', { projectId: preferred.id, sync: false })
               if (cancelled) return
               applyProject(full, { force: true })
             } else {
@@ -3496,7 +3597,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
       useEffect(() => {
         if (!sessionId || !project || !project.id) return undefined
         let cancelled = false
-        api('video.projects.list', { sessionId }).then(rows => {
+        api('video.projects.list', { sessionId, all: true }).then(rows => {
           if (!cancelled && Array.isArray(rows)) setProjects(rows)
         }).catch(() => {})
         return () => { cancelled = true }
@@ -3555,7 +3656,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
       }
 
       async function fetchProjectList(sid) {
-        const rows = await api('video.projects.list', { sessionId: sid || sessionId })
+        const rows = await api('video.projects.list', { sessionId: sid || sessionId, all: true })
         const list = Array.isArray(rows) ? rows : []
         setProjects(list)
         return list
@@ -3565,8 +3666,9 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         if (projectRef.current && projectRef.current.id) return false
         const rows = Array.isArray(list) ? list : []
         if (!rows.length) return false
+        const preferred = rows.find(row => row && row.sessionId === sessionId) || rows[0]
         try {
-          const full = await api('video.project.get', { projectId: rows[0].id, sync: false })
+          const full = await api('video.project.get', { projectId: preferred.id, sync: false })
           if (projectRef.current && projectRef.current.id) return false
           applyProject(full, { force: true })
           setClipPreview(null)
@@ -4999,22 +5101,65 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
           h('div', { className: 'phvid-list' },
             shots.length ? shots.map(shot => renderShotClipRow(shot)) : h('p', { className: 'phimg-muted' }, '暂无镜头。'),
           ),
-          allTasks.length ? h('div', { className: 'phvid-block' },
-            h('div', { className: 'phvid-subhead' }, '任务记录（' + allTasks.length + '）'),
-            h('div', { className: 'phvid-list' },
-              allTasks.slice().reverse().map(task => h('div', { key: task.id, className: 'phvid-media' },
-                h('div', { className: 'phvid-row between' },
-                  h('span', { className: 'phvid-h' }, (task.shotId || '片段') + ' · ' + clipStatusLabel(task.status) + (task.attempt > 1 ? ' · 自动重试 ' + task.attempt + '/' + task.maxAttempts : '')),
-                  h('span', { className: 'phimg-muted' }, (task.mode || '') + ' · ' + (task.duration || '?') + ' 秒 · $' + Number(task.estimatedCostUsd || 0).toFixed(2)),
+          (function renderTaskGroups() {
+            if (!allTasks.length) return null
+            const ordered = allTasks.slice().reverse()
+            const doneDownloaded = task => task.status === 'completed' && (Boolean(task.outputFile) || Boolean(task.downloadedAt))
+            const failedStatuses = ['failed', 'create_unknown', 'unknown', 'cancelled']
+            const groups = [
+              {
+                key: 'active',
+                label: '进行中 / 等待下载',
+                hint: '尚未下载到项目文件夹',
+                tasks: ordered.filter(task => ['creating', 'queued', 'in_progress'].includes(task.status) || (task.status === 'completed' && !doneDownloaded(task))),
+              },
+              {
+                key: 'done',
+                label: '已完成',
+                hint: '已下载到项目文件夹',
+                tasks: ordered.filter(task => doneDownloaded(task)),
+              },
+              {
+                key: 'failed',
+                label: '失败 / 已取消 / 结果未知',
+                hint: '需要检查或重新生成',
+                tasks: ordered.filter(task => failedStatuses.includes(task.status)),
+              },
+            ].filter(group => group.tasks.length)
+            const groupedIds = {}
+            for (const group of groups) for (const task of group.tasks) groupedIds[task.id] = true
+            const others = ordered.filter(task => !groupedIds[task.id])
+            if (others.length) groups.push({ key: 'other', label: '其他', hint: '', tasks: others })
+            const statusText = task => {
+              if (task.status === 'completed') return doneDownloaded(task) ? '已完成' : '已完成（等待下载）'
+              return clipStatusLabel(task.status)
+            }
+            return h('div', { className: 'phvid-block' },
+              h('div', { className: 'phvid-subhead' }, '任务记录（' + allTasks.length + '）'),
+              groups.map(group => h('div', { key: group.key, className: 'phvid-task-group', 'data-group': group.key },
+                h('div', {
+                  className: 'phvid-subhead',
+                  style: Object.assign(
+                    { marginTop: '8px' },
+                    group.key === 'failed' ? { color: 'var(--dsw-alias-state-error-primary)' } : null,
+                  ),
+                }, group.label + '（' + group.tasks.length + '）' + (group.hint ? ' · ' + group.hint : '')),
+                h('div', { className: 'phvid-list' },
+                  group.tasks.map(task => h('div', { key: task.id, className: 'phvid-media' },
+                    h('div', { className: 'phvid-row between' },
+                      h('span', { className: 'phvid-h' }, (task.shotId || '片段') + ' · ' + statusText(task) + (task.attempt > 1 ? ' · 自动重试 ' + task.attempt + '/' + task.maxAttempts : '')),
+                      h('span', { className: 'phimg-muted' }, (task.mode || '') + ' · ' + (task.duration || '?') + ' 秒 · $' + Number(task.estimatedCostUsd || 0).toFixed(2)),
+                    ),
+                    h('div', { className: 'phimg-muted' }, task.id + (task.outputPath ? ' · 输出：' + task.outputPath : '')),
+                    typeof task.progress === 'number' && task.progress > 0 && group.key === 'active' ? h('div', { className: 'phvid-progress' }, h('div', { style: { width: Math.min(100, Math.max(0, task.progress)) + '%' } })) : null,
+                    task.error && task.error.message ? h('div', { className: 'phvid-warn error' }, task.error.message + (task.outcomeUnknown ? '（结果未知：请先检查供应商任务记录，不要直接重复提交）' : '')) : null,
+                    task.motion && task.motion.static ? h('div', { className: 'phvid-warn' }, '画面运动检测：几乎静止（疑似静态图片加声音），未作为成片使用') : null,
+                    task.downloadError ? h('div', { className: 'phvid-warn error' }, '下载失败：' + task.downloadError + '。点击“刷新进度”或“等待全部完成”会重试下载。') : null,
+                  )),
                 ),
-                h('div', { className: 'phimg-muted' }, task.id + (task.outputPath ? ' · 输出：' + task.outputPath : '')),
-                typeof task.progress === 'number' && task.progress > 0 ? h('div', { className: 'phvid-progress' }, h('div', { style: { width: Math.min(100, Math.max(0, task.progress)) + '%' } })) : null,
-                task.error && task.error.message ? h('div', { className: 'phvid-warn error' }, task.error.message + (task.outcomeUnknown ? '（结果未知：请先检查供应商任务记录，不要直接重复提交）' : '')) : null,
-                task.motion && task.motion.static ? h('div', { className: 'phvid-warn' }, '画面运动检测：几乎静止（疑似静态图片加声音），未作为成片使用') : null,
-                task.downloadError ? h('div', { className: 'phvid-warn error' }, '下载失败：' + task.downloadError + '。点击“刷新进度”或“等待全部完成”会重试下载。') : null,
               )),
-            ),
-          ) : null,
+            )
+          })(),
         )
       }
 
@@ -5651,15 +5796,20 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
           ? h('div', { className: 'phvid-warn' }, '一致性提醒：' + currentProject.warnings.join(' '))
           : null,
         vReadonly('项目文件夹（可复制）', currentProject.folder || '', '尚未建立项目文件夹'),
-        h('div', { className: 'phvid-footer-note' }, '项目全部素材与成片都保存在该文件夹的 images / clips / audio / inputs / frames / renders / final 子目录中；设置里的全局“视频输出文件夹”只是默认上级目录。'),
+        h('div', { className: 'phvid-footer-note' }, '项目全部素材与成片都保存在该文件夹的 images / clips / audio / inputs / frames / renders / final 子目录中；可在 设置 → 图片与视频 → 项目位置 中修改默认位置或移动已有项目。'),
         vReadonly('最新成片输出路径（可复制）', latestRender && latestRender.outputPath ? latestRender.outputPath : '', '尚未渲染成片'),
       ) : null
 
       const projectList = projects.length ? h('div', { className: 'phvid-card' },
-        h('div', { className: 'phvid-h' }, '项目（' + projects.length + '）'),
+        h('div', { className: 'phvid-h' }, '项目（' + projects.length + '）',
+          projects.some(item => item.sessionId && item.sessionId !== sessionId)
+            ? h('span', { className: 'phimg-muted', style: { fontWeight: '400', marginLeft: '6px', fontSize: '11px' } }, '含其他对话的项目')
+            : null,
+        ),
         h('div', { className: 'phvid-list', style: { marginTop: '6px' } },
           projects.map(item => {
             const active = Boolean(currentProject && item.id === currentProject.id)
+            const otherSession = Boolean(item.sessionId && item.sessionId !== sessionId)
             return h('div', { key: item.id, className: 'phvid-project-row' + (active ? ' active' : '') },
               h('button', {
                 type: 'button',
@@ -5669,7 +5819,9 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
                 'aria-pressed': active,
                 title: item.folder || item.id,
               },
-                h('span', { className: 'phvid-h' }, item.title || '未命名视频'),
+                h('span', { className: 'phvid-h' }, item.title || '未命名视频',
+                  otherSession ? h('span', { className: 'phvid-badge', style: { marginLeft: '6px', fontWeight: '400' }, title: '该项目是在其他对话中创建的；也可以在这里继续执行、重命名、删除或调整位置' }, '其他对话') : null,
+                ),
                 h('span', { className: 'phimg-muted' }, videoStageLabel(item.stage) + ' · 镜头 ' + ((item.summary && item.summary.shotCount) || 0) + ' · ' + (item.updatedAt || '')),
                 h('span', { className: 'phvid-project-folder' }, item.folder || ''),
               ),

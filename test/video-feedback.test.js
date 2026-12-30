@@ -1740,3 +1740,71 @@ test('scene locks reach video prompts and per-shot transitions drive rendering u
   assert.equal(restored.render.transitions[0].duration, 0.4)
   assert.equal(restored.project.edit.transitionCustomized, false)
 })
+
+test('project list can include all conversations and relocateProject moves files to default and custom locations', async t => {
+  const { videoStudio, home, videoOut } = await setup(t)
+  const main = await videoStudio.createProject({ sessionId: SESSION, title: 'Main Session Project', sourceText: SHORT_STORY })
+  const other = await videoStudio.createProject({ sessionId: 'session-other', title: 'Other Session Project', sourceText: SHORT_STORY })
+  const customSource = join(home, 'custom-source')
+  const project = await videoStudio.createProject({ sessionId: 'session-other', title: 'Movable Project', sourceText: SHORT_STORY, folder: customSource })
+  await fs.writeFile(join(customSource, 'clips', 'marker.txt'), 'hello')
+  const mutable = videoStudio.getMutable(project.id)
+  mutable.renders.push({
+    id: 'render-test',
+    mediaId: null,
+    file: 'final/marker.mp4',
+    outputPath: join(customSource, 'final', 'marker.mp4'),
+    createdAt: new Date().toISOString(),
+  })
+  await videoStudio.persist(mutable)
+
+  // 默认仍按对话过滤；all=true 时返回所有对话的项目（界面据此跨对话展示）。
+  assert.equal(videoStudio.listProjects(SESSION).some(row => row.id === other.id), false)
+  const all = videoStudio.listProjects(SESSION, { all: true })
+  assert.equal(all.some(row => row.id === main.id), true)
+  assert.equal(all.some(row => row.id === other.id), true)
+  assert.equal(all.some(row => row.id === project.id), true)
+
+  // 不能移动到另一个项目正在使用的文件夹。
+  await expectError(() => videoStudio.relocateProject({ projectId: project.id, folder: main.folder }), 'PROJECT_FOLDER_IN_USE')
+  // 新位置不能在当前项目文件夹内部。
+  await expectError(() => videoStudio.relocateProject({ projectId: project.id, folder: join(customSource, 'inside') }), 'INVALID_SETTINGS')
+
+  // 移动到默认位置：在设置里的 videoOutputDir 下自动建立独立子文件夹。
+  const movedDefault = await videoStudio.relocateProject({ projectId: project.id, mode: 'default' })
+  assert.equal(movedDefault.relocated, true)
+  assert.equal(movedDefault.managedFolder, true)
+  assert.equal(resolve(movedDefault.outputDir), resolve(videoOut))
+  assert.equal(resolve(movedDefault.folder).startsWith(resolve(videoOut)), true)
+  assert.ok(movedDefault.folder.includes(project.id.split('-').pop().slice(0, 8)))
+  assert.equal(existsSync(join(movedDefault.folder, 'clips', 'marker.txt')), true)
+  assert.equal(existsSync(customSource), false, '旧文件夹应在移动后移除')
+  assert.equal(movedDefault.renders.find(render => render.id === 'render-test').outputPath, join(movedDefault.folder, 'final', 'marker.mp4'))
+  assert.equal(videoStudio.listProjects(SESSION, { all: true }).find(row => row.id === project.id).folder, movedDefault.folder)
+
+  // 已经在默认位置时再次移动是安全的 no-op。
+  const noop = await videoStudio.relocateProject({ projectId: project.id, mode: 'default' })
+  assert.equal(noop.relocated, false)
+  assert.equal(noop.folder, movedDefault.folder)
+
+  // 自定义位置：已有非空文件夹被拒绝，空文件夹可用。
+  const occupied = join(home, 'occupied-target')
+  await fs.mkdir(occupied, { recursive: true })
+  await fs.writeFile(join(occupied, 'occupied.txt'), 'x')
+  await expectError(() => videoStudio.relocateProject({ projectId: project.id, folder: occupied }), 'PROJECT_FOLDER_IN_USE')
+  const newHome = join(home, 'new-home-for-project')
+  await fs.mkdir(newHome, { recursive: true })
+  const movedCustom = await videoStudio.relocateProject({ projectId: project.id, folder: newHome })
+  assert.equal(movedCustom.relocated, true)
+  assert.equal(movedCustom.folder, resolve(newHome))
+  assert.equal(movedCustom.managedFolder, false)
+  assert.equal(existsSync(join(newHome, 'clips', 'marker.txt')), true)
+  assert.equal(existsSync(join(newHome, 'project.json')), true)
+  assert.equal(existsSync(movedDefault.folder), false)
+  assert.equal(movedCustom.renders.find(render => render.id === 'render-test').outputPath, join(newHome, 'final', 'marker.mp4'))
+
+  // 有进行中的任务时拒绝移动。
+  const busyProject = videoStudio.getMutable(project.id)
+  busyProject.tasks.push({ id: 'task-active', shotId: null, status: 'in_progress', createdAt: new Date().toISOString() })
+  await expectError(() => videoStudio.relocateProject({ projectId: project.id, folder: join(home, 'blocked') }), 'PROJECT_BUSY')
+})

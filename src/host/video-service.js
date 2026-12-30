@@ -853,6 +853,118 @@ export class VideoStudio {
     })
   }
 
+  rewritePathsAfterMove(project, oldFolder, newFolder) {
+    const oldBase = resolve(oldFolder)
+    const newBase = resolve(newFolder)
+    const fold = value => (process.platform === 'win32' ? value.toLowerCase() : value)
+    const oldKey = fold(oldBase)
+    const remap = value => {
+      if (typeof value !== 'string' || !value) return value
+      if (!/^(?:[A-Za-z]:[\\/]|[\\/])/.test(value)) return value
+      const resolved = resolve(value)
+      const key = fold(resolved)
+      if (key === oldKey) return newBase
+      if (key.startsWith(oldKey + sep)) return join(newBase, resolved.slice(oldBase.length + 1))
+      return value
+    }
+    for (const task of project.tasks || []) {
+      if (task.outputPath) task.outputPath = remap(task.outputPath)
+    }
+    for (const render of project.renders || []) {
+      if (render.outputPath) render.outputPath = remap(render.outputPath)
+    }
+  }
+
+  // 更改已有项目的保存位置：
+  // - mode='default'：移动到设置里的默认“视频输出文件夹”下，自动建立独立子文件夹；
+  // - mode='custom'（或传 folder）：移动到指定的新文件夹（必须不存在或为空）。
+  // 移动会连同项目文件夹里的全部素材与成片一起移动，并更新工程记录里的绝对路径。
+  async relocateProject(input = {}) {
+    return await this.withProject(input.projectId, async project => {
+      const active = project.tasks.some(task =>
+        ['creating', 'queued', 'in_progress'].includes(task.status)
+        || (task.status === 'completed' && !task.outputFile))
+      if (active) fail('PROJECT_BUSY', '项目还有正在进行的视频任务，请等待任务结束后再更改项目位置')
+      const oldFolder = resolve(project.folder)
+      const mode = input.mode === 'default' || input.toDefaultLocation === true ? 'default' : 'custom'
+      const settings = this.settings()
+      let destination
+      let outputRoot
+      let managed = false
+      if (mode === 'default') {
+        if (!settings?.videoOutputDir) fail('NOT_CONFIGURED', '尚未配置视频输出文件夹')
+        await validateVideoOutputDirectory(settings)
+        outputRoot = normalizeDirectory(settings.videoOutputDir)
+        if (!outputRoot) fail('INVALID_SETTINGS', '视频输出文件夹路径无效')
+        const short = String(project.id).split('-').pop().slice(0, 8)
+        destination = join(outputRoot, `${slugifyPrompt(project.title || 'video', 'video')}-${short}`)
+        managed = true
+      } else {
+        const requested = text(input.folder, 1000)
+        if (!requested) fail('INVALID_REQUEST', '请指定新的项目文件夹')
+        destination = normalizeDirectory(requested)
+        if (!destination) fail('INVALID_SETTINGS', '项目文件夹路径无效')
+        outputRoot = dirname(destination)
+        managed = false
+      }
+      destination = resolve(destination)
+      if (destination === oldFolder) {
+        if (mode === 'default') {
+          project.outputDir = outputRoot
+          project.managedFolder = true
+          await this.persist(project)
+        }
+        return this.publicProject(project, { relocated: false, previousFolder: oldFolder })
+      }
+      if (destination.startsWith(oldFolder + sep) || oldFolder.startsWith(destination + sep)) {
+        fail('INVALID_SETTINGS', '新位置不能是当前项目文件夹内部，也不能包含当前项目文件夹')
+      }
+      for (const other of this.projects.values()) {
+        if (other.id === project.id) continue
+        if (resolve(other.folder) === destination) {
+          fail('PROJECT_FOLDER_IN_USE', '该文件夹已经被另一个视频项目使用，请选择新的空文件夹')
+        }
+      }
+      const destStat = existsSync(destination) ? await fs.stat(destination).catch(() => null) : null
+      if (destStat) {
+        if (!destStat.isDirectory()) fail('PROJECT_FOLDER_IN_USE', '目标位置已存在同名文件，请选择新的空文件夹')
+        const entries = await fs.readdir(destination).catch(() => [])
+        if (entries.length) fail('PROJECT_FOLDER_IN_USE', '目标文件夹不是空的，请选择新的空文件夹')
+        await fs.rm(destination, { recursive: true, force: true })
+      }
+      try {
+        await fs.mkdir(dirname(destination), { recursive: true })
+      } catch (error) {
+        fail('VIDEO_OUTPUT_DIR_UNWRITABLE', `无法创建目标位置：${error instanceof Error ? error.message : String(error)}`)
+      }
+      let movedFiles = false
+      if (existsSync(oldFolder)) {
+        try {
+          await fs.rename(oldFolder, destination)
+          movedFiles = true
+        } catch {
+          try {
+            await fs.cp(oldFolder, destination, { recursive: true, errorOnExist: true, force: false })
+            await fs.rm(oldFolder, { recursive: true, force: true })
+            movedFiles = true
+          } catch (copyError) {
+            await fs.rm(destination, { recursive: true, force: true }).catch(() => {})
+            fail('PROJECT_RELOCATE_FAILED', `移动项目文件夹失败：${copyError instanceof Error ? copyError.message : String(copyError)}`)
+          }
+        }
+      } else {
+        await fs.mkdir(destination, { recursive: true })
+      }
+      await this.ensureProjectDirs(destination)
+      project.folder = destination
+      project.outputDir = outputRoot
+      project.managedFolder = managed
+      this.rewritePathsAfterMove(project, oldFolder, destination)
+      await this.persist(project)
+      return this.publicProject(project, { relocated: true, movedFiles, previousFolder: oldFolder })
+    })
+  }
+
   async deleteProject(input = {}) {
     if (input.confirmDelete !== true) fail('CONFIRMATION_REQUIRED', '删除项目需要明确确认，请传 confirmDelete=true')
     const id = text(input.projectId, 120)
@@ -881,10 +993,11 @@ export class VideoStudio {
     return { ok: true, projectId: id, folder, deletedFiles: deleteFiles, title: project.title }
   }
 
-  listProjects(sessionId = '') {
+  listProjects(sessionId = '', options = {}) {
+    const includeAll = options.all === true
     const rows = []
     for (const project of this.projects.values()) {
-      if (sessionId && project.sessionId !== sessionId) continue
+      if (!includeAll && sessionId && project.sessionId !== sessionId) continue
       rows.push(this.publicProject(project))
     }
     rows.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
@@ -893,6 +1006,7 @@ export class VideoStudio {
       title: row.title,
       sessionId: row.sessionId,
       folder: row.folder,
+      managedFolder: row.managedFolder === true,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
       stage: row.stage,
