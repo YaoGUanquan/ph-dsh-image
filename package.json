@@ -1,6 +1,6 @@
 {
   "name": "ph-dsh-image",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Generate images and scripted multi-shot videos through a user-configured new-api service, edit and dub videos with bundled FFmpeg, and work from chat or the DSH sidebar.",
   "type": "module",
   "private": true,
@@ -14,6 +14,8 @@
     "index.js",
     "client.js",
     "src",
+    "bin/*/ph-clip-audit",
+    "bin/*/ph-clip-audit.exe",
     "cordis.patch.yml",
     "locale/*.json",
     "docs",
@@ -35,7 +37,8 @@
     }
   },
   "scripts": {
-    "test": "node --test test/knowledge-engine.test.js test/knowledge-store.test.js test/package.test.js test/service.test.js test/update.test.js test/util.test.js test/video-provider.test.js test/video-vfx.test.js test/video-script.test.js test/media.test.js test/video-service.test.js test/video-timeline.test.js test/video-feedback.test.js",
+    "build:audit": "node scripts/build-audit.mjs",
+    "test": "node --test test/clip-audit.test.js test/knowledge-engine.test.js test/knowledge-store.test.js test/package.test.js test/service.test.js test/update.test.js test/util.test.js test/video-provider.test.js test/video-vfx.test.js test/video-script.test.js test/media.test.js test/video-service.test.js test/video-timeline.test.js test/video-feedback.test.js",
     "check": "node --check index.js && node --check client.js"
   },
   "license": "MIT",
