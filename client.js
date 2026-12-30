@@ -2434,6 +2434,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         case 'trim': return '正在保存片段裁剪…'
         case 'timelineAssets': return '正在生成缩略图/波形…'
         case 'voiceover': return '正在生成 TTS 配音（调用 new-api /audio/speech）…'
+        case 'videoType': return '正在套用视频类型风格并重新编译提示词…'
         case 'render': return '正在本地渲染成片（可能需要几分钟）…'
         case 'refresh': return '正在刷新项目…'
         case 'setShotImage': return '正在替换分镜图…'
@@ -2513,6 +2514,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
       const [showNew, setShowNew] = useState(false)
       const [newTitle, setNewTitle] = useState('')
       const [newSource, setNewSource] = useState('')
+      const [newVideoType, setNewVideoType] = useState('')
       const [newAspect, setNewAspect] = useState('')
       const [newResolution, setNewResolution] = useState('')
       const [clipMode, setClipMode] = useState('image_to_video')
@@ -3795,6 +3797,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
             aspectRatio: newAspect || settings.videoDefaultAspect || '16:9',
             resolution: newResolution || settings.videoDefaultResolution || '1080p',
           }
+          if (newVideoType) body.videoType = newVideoType
           if (folder) body.folder = folder
           if (Number.isFinite(targetRaw)) body.targetDuration = Math.round(targetRaw)
           const created = await api('video.project.create', body)
@@ -3802,6 +3805,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
           setShowNew(false)
           setNewTitle('')
           setNewSource('')
+          setNewVideoType('')
           setNewAspect('')
           setNewResolution('')
           setNewFolder('')
@@ -3814,7 +3818,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
           setNewCharName('')
           setNewCharRefMediaId('')
           setImageReferenceMediaId('')
-          setNotice('已创建新视频项目，并建立独立的项目文件夹。')
+          setNotice('已创建新视频项目（视频类型：' + ((created && created.videoTypeLabel) || '通用') + '），并建立独立的项目文件夹。')
           await fetchProjectList(sessionId).catch(() => {})
         })
       }
@@ -4754,6 +4758,49 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
       const ffmpegBlock = ffmpeg && !ffmpeg.available
         ? h('div', { className: 'phvid-warn error', role: 'alert' }, 'FFmpeg / FFprobe 不可用，视频渲染与字幕烧录会失败：' + (ffmpeg.error || '未找到可执行文件') + '。请到 设置 → 图片与视频 检查 FFmpeg / FFprobe 路径。')
         : null
+      const videoTypeOptions = videoInfo && Array.isArray(videoInfo.videoTypes) ? videoInfo.videoTypes : []
+      const videoTypeSelectOptions = [['', '通用（默认电影风格）']].concat(videoTypeOptions.map(item => [item.id, item.label]))
+
+      function videoTypeById(id) {
+        return videoTypeOptions.find(item => item && item.id === id) || null
+      }
+
+      function changeNewVideoType(value) {
+        setNewVideoType(value || '')
+        const found = videoTypeById(value)
+        if (found) {
+          if (found.aspectRatio) setNewAspect(found.aspectRatio)
+          if (found.resolution) setNewResolution(found.resolution)
+        } else {
+          setNewAspect('')
+          setNewResolution('')
+        }
+      }
+
+      async function handleSetVideoType(nextType) {
+        const current = projectRef.current
+        if (!current || !current.id) return
+        const nextId = nextType || ''
+        if ((current.videoType || '') === nextId) return
+        const found = videoTypeById(nextId)
+        if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+          const message = found
+            ? '将项目视频类型设为「' + found.label + '」并套用其风格模板？\n\n这会覆盖脚本里的视觉风格、色彩、光影、镜头、胶片质感、避免内容与连续性等风格字段，并重新编译全部提示词；脚本确认与分镜图确认会被重置，提示词变化的分镜图/视频片段会标记为已过期。\n\n类型说明：' + found.description + '\n配音建议：' + found.voiceGuide
+            : '将视频类型设为“通用”？\n\n会移除视频类型标记并重新编译提示词（保留当前风格字段）；脚本确认与分镜图确认会被重置，提示词变化的分镜图/视频片段会标记为已过期。'
+          if (!window.confirm(message)) return
+        }
+        await run('videoType', async () => {
+          setNotice('')
+          const next = await api('video.project.setType', { projectId: current.id, videoType: nextId, applyStyle: true })
+          if (projectRef.current && projectRef.current.id === current.id) {
+            applyProject(next, { force: true })
+            setClipPreview(null)
+            clipPreviewSigRef.current = ''
+            await fetchProjectList(sessionId).catch(() => {})
+          }
+          setNotice('已' + (next && next.videoTypeInfo ? '套用视频类型「' + next.videoTypeInfo.label + '」的风格模板' : '移除视频类型标记') + '并重新编译提示词；请检查脚本并重新确认脚本与分镜图。')
+        })
+      }
 
       function renderScriptCard() {
         if (!currentProject) return null
@@ -4767,10 +4814,13 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         const characters = Array.isArray(draft.characters) ? draft.characters : []
         const scenes = Array.isArray(draft.scenes) ? draft.scenes : []
         const scriptApproved = Boolean(approvals.scriptAt)
+        const projectType = currentProject.videoTypeInfo || null
+        const projectTypeId = currentProject.videoType || ''
         const characterImages = mediaList.filter(item => item.kind === 'image' && (item.role === 'character' || item.role === 'upload'))
         const totalShotDuration = shots.reduce((sum, shot) => sum + (Number(shot.duration) || 0), 0)
         return h('details', { className: 'phvid-card', open: !scriptApproved || draftDirty },
           h('summary', { className: 'phvid-summary' }, '① 脚本与分镜规划',
+            projectType ? h('span', { className: 'phvid-badge' }, projectType.label) : null,
             scriptApproved ? h('span', { className: 'phvid-badge ok' }, '脚本已确认') : h('span', { className: 'phvid-badge warn' }, '待确认'),
             draftDirty ? h('span', { className: 'phvid-badge warn' }, '草稿未保存') : null,
           ),
@@ -4797,6 +4847,20 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
             vText('脚本标题', draft.title || '', value => setDraftProp('title', value)),
             vText('一句话梗概', draft.logline || '', value => setDraftProp('logline', value)),
           ),
+          h('div', { className: 'phvid-subhead' }, '视频类型（决定风格模板）'),
+          h('div', { className: 'phvid-row' },
+            h('select', {
+              className: 'phimg-select',
+              value: projectTypeId,
+              'aria-label': '视频类型',
+              disabled: Boolean(busy),
+              onChange: event => handleSetVideoType(event.target.value),
+            }, videoTypeSelectOptions.map(item => h('option', { key: item[0], value: item[0] }, item[1]))),
+            h('span', { className: 'phimg-muted' }, '选择后套用该类型的风格模板并重编译提示词；切换会重置脚本与分镜图确认'),
+          ),
+          h('div', { className: 'phvid-footer-note' }, projectType
+            ? '类型「' + projectType.label + '」：' + projectType.description + ' 默认画幅 ' + projectType.aspectRatio + ' · 建议总时长 ' + projectType.suggestedDuration + ' 秒。配音建议：' + projectType.voiceGuide
+            : '当前未选择视频类型，沿用通用电影风格；选择内置类型（如 带货视频 / 真人带货视频 / 短剧 / 搞怪短视频）后会自动套用对应的画面风格、光影、镜头、节奏、画幅、建议总时长与提示词约束。'),
           h('div', { className: 'phvid-subhead' }, '视觉风格（写入提示词）'),
           h('div', { className: 'phvid-grid2' },
             vText('视觉风格', style.visualStyle || '', value => setStyleProp('visualStyle', value)),
@@ -5734,6 +5798,9 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
           h('details', { className: 'phvid-tts' },
             h('summary', null, 'TTS 配音（可选，调用 new-api /audio/speech）'),
             h('div', { className: 'phvid-footer-note', style: { marginTop: '0' } }, NATIVE_AUDIO_HINT),
+            currentProject && currentProject.videoTypeInfo
+              ? h('div', { className: 'phvid-footer-note' }, '当前视频类型「' + currentProject.videoTypeInfo.label + '」的配音建议：' + currentProject.videoTypeInfo.voiceGuide)
+              : null,
             vArea('配音文本', voText, setVoText, { rows: 4, placeholder: '输入要朗读的旁白或对白文本…' }),
             h('div', { className: 'phvid-grid3' },
               vText('TTS 模型', voModel, setVoModel, { placeholder: ttsModelDefault }),
@@ -5840,7 +5907,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
                 h('span', { className: 'phvid-h' }, item.title || '未命名视频',
                   otherSession ? h('span', { className: 'phvid-badge', style: { marginLeft: '6px', fontWeight: '400' }, title: '该项目是在其他对话中创建的；也可以在这里继续执行、重命名、删除或调整位置' }, '其他对话') : null,
                 ),
-                h('span', { className: 'phimg-muted' }, videoStageLabel(item.stage) + ' · 镜头 ' + ((item.summary && item.summary.shotCount) || 0) + ' · ' + (item.updatedAt || '')),
+                h('span', { className: 'phimg-muted' }, videoStageLabel(item.stage) + ' · ' + (item.videoTypeLabel || '通用') + ' · 镜头 ' + ((item.summary && item.summary.shotCount) || 0) + ' · ' + (item.updatedAt || '')),
                 h('span', { className: 'phvid-project-folder' }, item.folder || ''),
               ),
               h('div', { className: 'phvid-project-row-actions' },
@@ -5855,9 +5922,14 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         ),
       ) : null
 
+      const selectedNewType = videoTypeById(newVideoType)
       const newProjectForm = showNew ? h('div', { className: 'phvid-card' },
         h('div', { className: 'phvid-h' }, '新建视频项目'),
         vText('项目标题', newTitle, setNewTitle, { placeholder: '例如：雨夜咖啡馆的相遇' }),
+        vSelect('视频类型（决定后续生成风格）', newVideoType, videoTypeSelectOptions, changeNewVideoType, { disabled: Boolean(busy) }),
+        selectedNewType
+          ? h('div', { className: 'phvid-footer-note' }, '类型「' + selectedNewType.label + '」：' + selectedNewType.description + ' 默认画幅 ' + selectedNewType.aspectRatio + '，建议总时长 ' + selectedNewType.suggestedDuration + ' 秒。配音建议：' + selectedNewType.voiceGuide)
+          : h('div', { className: 'phvid-footer-note' }, '选择内置视频类型后会自动套用该类型的画面风格、光影、镜头、节奏、画幅、建议总时长与提示词约束；后续分镜图、视频片段、镜头组接和 TTS 配音都会沿用这套风格，仍可在脚本里微调。'),
         vArea('故事 / 文案 / 分镜要点', newSource, setNewSource, { rows: 5, placeholder: '粘贴小说、故事或视频文案；插件会据此生成结构化脚本草稿（场景、镜头、提示词），之后可以逐项修改。' }),
         h('div', { className: 'phvid-grid2' },
           vSelect('默认画幅', newAspect || newAspectDefault, aspectOptions.map(item => [item, item]), setNewAspect),
@@ -5870,19 +5942,19 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
             h('button', { className: 'phimg-btn', type: 'button', onClick: chooseNewProjectFolder, disabled: Boolean(busy) }, busy === 'pickProjectFolder' ? '选择中…' : '选择文件夹'),
           ),
         ),
-        vText('目标总时长（秒，4–900，可选）', newTargetDuration, setNewTargetDuration, { type: 'number', min: 4, max: 900, step: 1, placeholder: '留空则按文本自动估算（例如 30）' }),
+        vText('目标总时长（秒，4–900，可选）', newTargetDuration, setNewTargetDuration, { type: 'number', min: 4, max: 900, step: 1, placeholder: selectedNewType ? '留空则使用类型建议 ' + selectedNewType.suggestedDuration + ' 秒' : '留空则按文本自动估算（例如 30）' }),
         h('div', { className: 'phvid-row', style: { marginTop: '8px' } },
           h('button', { className: 'phimg-btn phimg-btn-primary', type: 'button', onClick: createProject, disabled: Boolean(busy) }, busy === 'create' ? '创建中…' : '创建项目'),
           h('button', { className: 'phimg-btn', type: 'button', onClick: () => setShowNew(false), disabled: Boolean(busy) }, '取消'),
         ),
-        h('div', { className: 'phvid-footer-note' }, '项目文件夹留空时，会在设置里的全局视频输出文件夹下自动创建独立项目文件夹；也可以指定任意空文件夹。项目全部素材与成片都保存在项目文件夹的 images（分镜图）/ clips（视频片段）/ audio（音频）/ inputs（上传素材）/ frames（缩略图、波形、抽帧）/ renders / final（成片）子目录中；不会删除已有项目。'),
+        h('div', { className: 'phvid-footer-note' }, '视频类型决定脚本与后续分镜图/视频提示词的风格模板、默认画幅与建议总时长（可再手动覆盖）。项目文件夹留空时，会在设置里的全局视频输出文件夹下自动创建独立项目文件夹；也可以指定任意空文件夹。项目全部素材与成片都保存在项目文件夹的 images（分镜图）/ clips（视频片段）/ audio（音频）/ inputs（上传素材）/ frames（缩略图、波形、抽帧）/ renders / final（成片）子目录中；不会删除已有项目。'),
       ) : null
 
       const emptyState = !currentProject && !showNew ? h('div', { className: 'phvid-card' },
         h('div', { className: 'phvid-h' }, '还没有视频项目'),
         h('p', { className: 'phimg-muted', style: { marginTop: '4px' } }, '点击“新建项目”，填写标题和故事/文案后生成结构化脚本草稿；随后依次确认脚本、生成分镜图、生成视频片段（会调用视频模型并按 new-api 计费）、剪辑与原声/可选 TTS 配音，并在本机渲染成片。'),
         h('div', { className: 'phvid-row', style: { marginTop: '8px' } },
-          h('button', { className: 'phimg-btn phimg-btn-primary', type: 'button', onClick: () => { setShowNew(true); setNewTitle(''); setNewSource(''); setNewFolder(''); setNewTargetDuration('') }, disabled: Boolean(busy) }, '新建项目'),
+          h('button', { className: 'phimg-btn phimg-btn-primary', type: 'button', onClick: () => { setShowNew(true); setNewTitle(''); setNewSource(''); setNewVideoType(''); setNewAspect(''); setNewResolution(''); setNewFolder(''); setNewTargetDuration('') }, disabled: Boolean(busy) }, '新建项目'),
         ),
       ) : null
 
@@ -5895,7 +5967,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
               ? h('span', { className: 'phvid-sync error', role: 'status', title: '自动同步失败，将自动重试' }, syncError)
               : h('span', { className: 'phvid-sync', role: 'status', title: '每 ~1.75 秒自动同步当前项目；每 4 次同步刷新一次项目列表' }, syncAt ? '已同步 ' + syncAt : '自动同步中…')) : null,
             currentProject ? h('button', { className: 'phimg-btn phimg-btn-sm', type: 'button', onClick: refreshProject, disabled: Boolean(busy) || uploading, title: '从服务器重新读取当前项目' }, busy === 'refresh' ? '刷新中…' : '刷新') : null,
-            h('button', { className: 'phimg-btn phimg-btn-sm', type: 'button', onClick: () => { setShowNew(true); setNewTitle(''); setNewSource(''); setNewAspect(''); setNewResolution(''); setNewFolder(''); setNewTargetDuration('') }, disabled: Boolean(busy) }, '新建项目'),
+            h('button', { className: 'phimg-btn phimg-btn-sm', type: 'button', onClick: () => { setShowNew(true); setNewTitle(''); setNewSource(''); setNewVideoType(''); setNewAspect(''); setNewResolution(''); setNewFolder(''); setNewTargetDuration('') }, disabled: Boolean(busy) }, '新建项目'),
           ),
         ),
         h('div', { className: 'phvid-scroll' },
