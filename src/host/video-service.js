@@ -3,6 +3,7 @@ import { basename, dirname, extname, join, relative, resolve, sep } from 'node:p
 import { createRequire } from 'node:module'
 import { createKnowledgeStore } from './knowledge/store.js'
 import { planKnowledge } from './knowledge/engine.js'
+import { auditClips } from './clip-audit.js'
 import { validateVideoOutputDirectory } from './settings.js'
 import {
   ensureDirs,
@@ -344,6 +345,7 @@ export class VideoStudio {
     this.projects = new Map()
     this.standaloneTasks = new Map()
     this.locks = new Map()
+    this.auditing = new Set()
     this.writer = new SerialWriter()
     this.tasksWriter = new SerialWriter()
     this._disposed = false
@@ -2326,7 +2328,17 @@ export class VideoStudio {
       let media
       let sourceTime
       let clip = null
-      if (input.clipId) {
+      if (input.continuationShotId) {
+        const next = findShot(project.script, input.continuationShotId)?.shot
+        if (!next?.continuationOf) fail('INVALID_REQUEST', '请选择标记为续拍的镜头')
+        const previous = findShot(project.script, next.continuationOf)?.shot
+        if (!previous?.clip?.mediaId || previous.clip.stale || previous.clip.status !== 'ready') fail('INVALID_REQUEST', '前一镜还没有有效成片')
+        clip = this.effectiveClips(project).findLast(item => item.shotId === previous.id && item.mediaId === previous.clip.mediaId)
+        if (!clip) fail('CLIP_NOT_FOUND', '前一镜不在当前时间线上')
+        media = this.requireMedia(project, clip.mediaId)
+        const start = clip.start || 0
+        sourceTime = Math.max(start, Math.min(media.duration, start + (clip.duration ?? media.duration)) - 0.05)
+      } else if (input.clipId) {
         clip = this.effectiveClips(project).find(item => item.id === text(input.clipId, 120))
         if (!clip) fail('CLIP_NOT_FOUND', `找不到时间线片段 ${input.clipId}`, 404)
         media = this.requireMedia(project, clip.mediaId)
@@ -2933,6 +2945,40 @@ export class VideoStudio {
       folder: project.folder,
       mediaRecords: new Map(project.media.map(media => [media.id, media])),
     }
+  }
+
+  async auditProject({ projectId, signal } = {}) {
+    this.applyMediaToolSettings()
+    const project = this.getMutable(projectId)
+    if (this.auditing.has(projectId)) fail('INVALID_REQUEST', '该项目正在检查镜头，请等待本次结果')
+    const { clipPlan, transitions } = this.buildRenderPlan(project)
+    if (clipPlan.length > 120) fail('INVALID_REQUEST', '单次检查最多支持 120 段')
+    const revision = project.updatedAt
+    const shots = new Map(listShots(project.script).map(({ shot }) => [shot.id, shot]))
+    this.auditing.add(projectId)
+    try {
+      const { engine, cuts, duplicates } = await auditClips(clipPlan, { signal })
+      const issues = []
+      const warnings = ['检查源片段的灰度采样，不含转场合成、声音或人物身份判断。']
+      if (project.updatedAt !== revision) warnings.push('检查期间项目发生变化，请按最新时间线重新检查。')
+      if (clipPlan.length === 1) warnings.push('只有一个片段，没有跨镜接缝可比较。')
+      if (duplicates.length === 100) warnings.push('疑似重复最多显示 100 对。')
+      for (const [a, b, delta] of duplicates) {
+        issues.push({ kind: 'duplicate', message: `片段 ${a + 1} 和 ${b + 1} 画面高度相似（平均灰度差 ${delta.toFixed(1)}），请确认是否有意重复。` })
+      }
+      cuts.forEach((delta, i) => {
+        const prev = clipPlan[i], next = clipPlan[i + 1]
+        const continuation = prev.shotId && shots.get(next.shotId)?.continuationOf === prev.shotId
+        const pair = `片段 ${i + 1} → ${i + 2}`
+        if (prev.path === next.path && next.start > prev.start + prev.duration + 0.1) {
+          issues.push({ kind: 'gap', message: `${pair} 跳过了同一素材的 ${(next.start - prev.start - prev.duration).toFixed(2)} 秒，请核对裁剪点。` })
+        }
+        if (transitions[i]?.type === 'none' && delta >= (continuation ? 28 : 65)) {
+          issues.push({ kind: 'jump', message: `${pair} ${continuation ? '续拍接缝' : '硬切'}灰度差 ${delta.toFixed(1)}，${continuation ? '建议核对前镜尾帧与续镜起姿。' : '如非刻意换场，请检查跳变。'}` })
+        }
+      })
+      return { engine, clipCount: clipPlan.length, issues, warnings }
+    } finally { this.auditing.delete(projectId) }
   }
 
   async renderProject(input = {}) {

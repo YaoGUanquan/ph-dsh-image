@@ -367,6 +367,27 @@ async function approvedSingleShotProject(videoStudio, title) {
 // Directly seed per-shot clip state to emulate: shot-1 ready, shot-2 failed, shot-3 in progress.
 // Only shot-2 has a (failed) task record; the in-progress shot is a leftover clip status without a
 // pending task record so waitForProjectClips only waits on the newly created retry task.
+test('timeline audit reports repeats; continuation preview uses trimmed end without replacing storyboard', async t => {
+  const { videoStudio } = await setup(t)
+  const { id: projectId } = await videoStudio.createProject({ sessionId: SESSION, sourceText: '沿海岸一直向前走。', targetDuration: 39 })
+  const { media } = await videoStudio.uploadMedia({ projectId, name: 'sample.mp4', data: fixtures.mp4Bytes.toString('base64') })
+  const project = videoStudio.getMutable(projectId)
+  const [first, second] = project.script.scenes.flatMap(scene => scene.shots)
+  const duration = media.duration / 2
+  project.edit.clips = [first, second].map((shot, i) => {
+    shot.clip = { status: 'ready', mediaId: media.id, stale: false }
+    return { id: `clip-${i}`, shotId: shot.id, mediaId: media.id, start: 0, duration, speed: 2 }
+  })
+  const report = await videoStudio.auditProject({ projectId })
+  assert.equal(report.clipCount, 2)
+  assert.equal(report.issues[0].kind, 'duplicate')
+  const image = structuredClone(second.image)
+  const result = await videoStudio.extractFrame({ projectId, continuationShotId: second.id })
+  assert.equal(result.media.sourceTime, duration - 0.05)
+  assert.deepEqual(second.image, image)
+  await assert.rejects(videoStudio.extractFrame({ projectId, continuationShotId: first.id }), /续拍/)
+})
+
 async function seedFailedRetryState(videoStudio, projectId) {
   const view = await videoStudio.getProject(projectId, { sync: false })
   const [readyShot, failedShot, activeShot] = view.shots

@@ -104,6 +104,7 @@ function methodMap(studio, video, updates) {
     'video.knowledge.get': async () => video.knowledgeStore.get(),
     'video.knowledge.save': async body => video.knowledgeStore.save(body),
     'video.project.create': async body => video.createProject(body),
+    'video.project.audit': async body => video.auditProject({ projectId: body.projectId }),
     'video.project.rename': async body => video.renameProject(body),
     'video.project.relocate': async body => video.relocateProject(body),
     'video.project.setType': async body => video.setProjectVideoType(body),
