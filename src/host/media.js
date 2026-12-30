@@ -535,20 +535,24 @@ function normalizeTransition(transition) {
   }
   const type = String(raw.type ?? 'none').toLowerCase()
   if (type === 'none') return { type: 'none', duration: 0, color: 'black' }
+  const durationRaw = Number(raw.duration ?? 0.5)
+  const duration = Number.isFinite(durationRaw) && durationRaw > 0 ? durationRaw : 0.5
+  if (['dissolve', 'xfade', 'crossfade', 'cross-dissolve'].includes(type)) {
+    return { type: 'dissolve', duration, color: 'black' }
+  }
   if (type !== 'fade') {
     throw new ImageError(
       'MEDIA_RENDER_FAILED',
-      `不支持的转场类型：${raw.type}（仅支持 none 硬切与 fade 经纯色淡入淡出；不支持叠化/交叉溶解）`,
+      `不支持的转场类型：${raw.type}（支持 none 硬切、fade 经纯色淡入淡出、dissolve 交叉溶解叠化）`,
     )
   }
   const color = String(raw.color ?? 'black').toLowerCase()
   if (!FADE_COLORS.has(color)) {
     throw new ImageError('MEDIA_RENDER_FAILED', `不支持的淡入淡出颜色：${raw.color}（仅支持 black / white）`)
   }
-  const duration = Number(raw.duration ?? 0.5)
   return {
     type: 'fade',
-    duration: Number.isFinite(duration) && duration > 0 ? duration : 0.5,
+    duration,
     color,
   }
 }
@@ -584,10 +588,13 @@ function atempoChain(speed) {
  * resampled to constant `fps`, converted to yuv420p h264/aac with source
  * audio (or silent stereo audio when the source has none).
  *
- * Transition: only 'none' (hard cut) and 'fade' (fade through a solid color:
- * fade-in from `color` on every clip except the first, fade-out to `color` on
- * every clip except the last; each fade is capped at half that clip's duration).
- * Cross-dissolve / xfade is NOT supported. A single clip never gets fades.
+ * Transition: 'none' (hard cut), 'fade' (fade through a solid color: fade-in
+ * from `color` on every clip except the first, fade-out to `color` on every
+ * clip except the last; each fade is capped at half that clip's duration), and
+ * 'dissolve' (true cross-dissolve: adjacent clips overlap for the transition
+ * duration with alpha cross-fade on video and acrossfade on audio; capped at
+ * half of either adjacent clip's duration). `transitions` allows a per-boundary
+ * override array. A single clip never gets transitions.
  *
  * Returns `{ output, duration, width, height, clipDurations }` where duration
  * and width/height come from probing the final file, and clipDurations are the
@@ -630,10 +637,10 @@ export async function renderSequence({
   throwIfAborted(signal)
 
   const { base, workDir, ownBase } = createWorkDirs(tempDir, 'seq-')
+  const clipPaths = []
+  const clipDurations = []
   try {
     mkdirSync(dirname(outPath), { recursive: true })
-    const clipPaths = []
-    const clipDurations = []
 
     for (let i = 0; i < clips.length; i++) {
       throwIfAborted(signal)
@@ -761,6 +768,8 @@ export async function renderSequence({
     throwIfAborted(signal)
     if (clipPaths.length === 1) {
       copyFileSync(clipPaths[0], outPath)
+    } else if (computeDissolveOverlaps().some(value => value > 0)) {
+      await renderWithDissolve()
     } else {
       const listName = 'concat.txt'
       // The `duration` directive makes the concat demuxer advance the timeline by
@@ -795,6 +804,101 @@ export async function renderSequence({
     }
   } finally {
     removeWorkDir(workDir, base, ownBase)
+  }
+
+  function boundaryAt(index) {
+    if (boundaryTransitions) return boundaryTransitions[index] || null
+    return clips.length > 1 ? t : null
+  }
+
+  function computeDissolveOverlaps() {
+    const overlaps = []
+    for (let index = 0; index < clipPaths.length - 1; index++) {
+      const boundary = boundaryAt(index)
+      if (boundary?.type === 'dissolve') {
+        const duration = Math.min(boundary.duration, clipDurations[index] / 2, clipDurations[index + 1] / 2)
+        overlaps.push(duration > 0.01 ? duration : 0)
+      } else {
+        overlaps.push(0)
+      }
+    }
+    return overlaps
+  }
+
+  async function renderWithDissolve() {
+    const overlaps = computeDissolveOverlaps()
+    const starts = [0]
+    for (let index = 1; index < clipPaths.length; index++) {
+      starts[index] = starts[index - 1] + clipDurations[index - 1] - overlaps[index - 1]
+    }
+    const total = starts[clipPaths.length - 1] + clipDurations[clipPaths.length - 1]
+    const last = clipPaths.length - 1
+    const filters = []
+    filters.push(`color=c=black:s=${W}x${H}:r=${fmtNum(FPS, 6)}:d=${fmtNum(total, 6)}[base]`)
+    filters.push('[0:v]format=yuva420p,setpts=PTS-STARTPTS+0/TB[v0]')
+    filters.push("[base][v0]overlay=x=0:y=0:eof_action=pass:shortest=0[v0out]")
+    for (let index = 1; index < clipPaths.length; index++) {
+      const incoming = overlaps[index - 1]
+      const chain = ['format=yuva420p']
+      if (incoming > 0) chain.push(`fade=t=in:st=0:d=${fmtNum(incoming, 6)}:alpha=1`)
+      chain.push(`setpts=PTS-STARTPTS+${fmtNum(starts[index], 6)}/TB`)
+      filters.push(`[${index}:v]${chain.join(',')}[v${index}]`)
+      filters.push(`[v${index - 1}out][v${index}]overlay=x=0:y=0:eof_action=pass:shortest=0:enable='gte(t,${fmtNum(starts[index], 6)})'[v${index}out]`)
+    }
+    filters.push(`[v${last}out]format=yuv420p[vout]`)
+    const audioFilters = ['[0:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a0]']
+    for (let index = 1; index < clipPaths.length; index++) {
+      if (overlaps[index - 1] > 0) {
+        audioFilters.push(`[a${index - 1}][${index}:a]acrossfade=d=${fmtNum(overlaps[index - 1], 6)}:c1=tri:c2=tri[a${index}]`)
+      } else {
+        audioFilters.push(`[a${index - 1}][${index}:a]concat=n=2:v=0:a=1[a${index}]`)
+      }
+    }
+    audioFilters.push(`[a${last}]anull[aout]`)
+    const inputs = []
+    for (const clipPath of clipPaths) inputs.push('-i', clipPath)
+    const videoTemp = join(workDir, 'dissolve-video.mp4')
+    const audioTemp = join(workDir, 'dissolve-audio.m4a')
+    // The bundled FFmpeg 4.1 build crashes (0xC0000005) when overlay/alpha
+    // dissolves and acrossfade audio are composed in one filter_complex graph,
+    // so render video and audio graphs separately and mux them afterwards.
+    await runFfmpeg([
+      '-hide_banner', '-loglevel', 'error', '-y',
+      ...inputs,
+      '-filter_complex', filters.join(';'),
+      '-map', '[vout]',
+      '-an',
+      '-c:v', 'libx264',
+      '-preset', 'veryfast',
+      '-crf', String(CRF),
+      '-pix_fmt', 'yuv420p',
+      '-t', fmtNum(total, 6),
+      videoTemp,
+    ], { signal })
+    await runFfmpeg([
+      '-hide_banner', '-loglevel', 'error', '-y',
+      ...inputs,
+      '-filter_complex', audioFilters.join(';'),
+      '-map', '[aout]',
+      '-vn',
+      '-c:a', 'aac',
+      '-b:a', '128k',
+      '-ar', '44100',
+      '-ac', '2',
+      '-t', fmtNum(total, 6),
+      audioTemp,
+    ], { signal })
+    await runFfmpeg([
+      '-hide_banner', '-loglevel', 'error', '-y',
+      '-i', videoTemp,
+      '-i', audioTemp,
+      '-map', '0:v:0',
+      '-map', '1:a:0',
+      '-c', 'copy',
+      '-t', fmtNum(total, 6),
+      '-movflags', '+faststart',
+      outPath,
+    ], { signal })
   }
 }
 

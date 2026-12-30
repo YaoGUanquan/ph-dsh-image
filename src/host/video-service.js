@@ -168,7 +168,7 @@ function normalizeTimelineClip(raw) {
 function normalizeTransition(raw) {
   const input = raw && typeof raw === 'object' ? raw : {}
   return {
-    type: input.type === 'fade' ? 'fade' : 'none',
+    type: ['fade', 'dissolve'].includes(input.type) ? input.type : 'none',
     duration: num(input.duration, 0.5, 0, 2),
     color: input.color === 'white' ? 'white' : 'black',
   }
@@ -2627,7 +2627,14 @@ export class VideoStudio {
           transitions.push({ ...project.edit.transition })
         } else {
           const shot = clipPlan[index].shotId ? shotsById.get(clipPlan[index].shotId) : null
-          transitions.push(parseShotTransition(shot?.transition))
+          const nextShot = clipPlan[index + 1]?.shotId ? shotsById.get(clipPlan[index + 1].shotId) : null
+          if (nextShot?.continuationOf === shot?.id) {
+            // Continuation segments complete the same action: keep a seamless hard cut
+            // instead of blending two unrelated moments with a transition effect.
+            transitions.push({ type: 'none', duration: 0, color: 'black' })
+          } else {
+            transitions.push(parseShotTransition(shot?.transition))
+          }
         }
       }
     }
@@ -3308,7 +3315,13 @@ function parseShotTransition(value) {
   if (/(淡入淡出|叠化|溶解|交叉|fade|dissolve|cross)/.test(raw)) {
     const match = /(\d+(?:\.\d+)?)\s*(?:s|秒)/.exec(raw)
     const duration = match ? Math.min(2, Math.max(0.1, Number(match[1]))) : 0.5
-    return { type: 'fade', duration, color: /白|white/.test(raw) ? 'white' : 'black' }
+    if (/(黑场|白场|经纯色|闪黑|闪白|dip|flash)/.test(raw)) {
+      return { type: 'fade', duration, color: /白|white/.test(raw) ? 'white' : 'black' }
+    }
+    return { type: 'dissolve', duration, color: 'black' }
+  }
+  if (/(黑场|白场|fade)/.test(raw)) {
+    return { type: 'fade', duration: 0.5, color: /白|white/.test(raw) ? 'white' : 'black' }
   }
   return { type: 'none', duration: 0, color: 'black' }
 }

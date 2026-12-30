@@ -3521,7 +3521,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
               volume: String(track.volume == null ? 1 : track.volume),
             }
           }
-          setTransitionType(edit.transition && edit.transition.type === 'fade' ? 'fade' : 'none')
+          setTransitionType(edit.transition && edit.transition.type === 'fade' ? 'fade' : edit.transition && edit.transition.type === 'dissolve' ? 'dissolve' : 'none')
           setTransitionDuration(String(edit.transition && edit.transition.duration != null ? edit.transition.duration : 0.5))
         }
         setClipEdits(nextClips)
@@ -5545,7 +5545,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
           h('div', { className: 'phvid-block' },
             h('div', { className: 'phvid-subhead' }, '转场'),
             h('div', { className: 'phvid-grid2' },
-              vSelect('转场类型', transitionType, [['none', '无转场（硬切）'], ['fade', '淡入淡出（fade）']], value => setTransitionType(value)),
+              vSelect('转场类型', transitionType, [['dissolve', '交叉溶解叠化（dissolve，推荐）'], ['fade', '纯色淡入淡出（fade）'], ['none', '无转场（硬切）']], value => setTransitionType(value)),
               vText('转场时长（0-2 秒）', transitionDuration, value => setTransitionDuration(value), { type: 'number', min: 0, max: 2, step: 0.1 }),
             ),
             h('div', { className: 'phvid-row', style: { marginTop: '6px' } },

@@ -207,6 +207,7 @@ export function normalizeShot(raw, { style, index = 0, seen, scene = null } = {}
     sound: text(input.sound, 1000),
     dialogue: text(input.dialogue, 1000),
     transition: text(input.transition, 80) || '硬切',
+    continuationOf: text(input.continuationOf, 120) || null,
     imagePrompt: text(input.imagePrompt, 8000),
     videoPrompt: text(input.videoPrompt, 12000),
   }
@@ -328,6 +329,7 @@ export function compileImagePrompt(shot, script = {}, options = {}) {
   const lines = []
   lines.push(`电影分镜关键帧，单幅画面，${style.aspectRatio} 画幅。`)
   if (scene) lines.push(`【场景设定】场景「${scene.title || '场景'}」：地点 ${scene.location || '未指定'}；时间 ${scene.timeOfDay || '同场景保持一致'}${scene.summary ? `；概述：${String(scene.summary).replace(/[。；;\s]+$/u, '')}` : ''}。`)
+  if (shot.continuationOf) lines.push('【续接镜头】本镜头是上一镜头的续接画面：人物状态、动作方向、服装、场景与光线必须承接上一镜头结尾，呈现在进行中的连续动作，不要当成全新起幅或重新摆姿势。')
   lines.push(`【镜头】${shot.shotSize || '中景'}，${shot.cameraMovement || '固定机位'}的构图起幅；${shot.lens || style.lens}。`)
   if (shot.subjectAction || shot.summary) lines.push(`【主体与动作瞬间】${shot.subjectAction || shot.summary}${shot.performance ? `；表演/情绪：${shot.performance}` : ''}。`)
   const characters = charactersForShot(shot, script.characters)
@@ -368,6 +370,11 @@ export function compileVideoPrompt(shot, script = {}, options = {}) {
     lines.push(`以 @Image1 作为首帧主关键帧，生成 ${duration} 秒连续镜头。保持 @Image1 中主体、服装、场景结构、构图和光线方向一致，从首帧立刻开始表演动作与镜头运动，让画面真正运动起来，不重绘主体外观，不要把首帧原样静止展示。`)
   }
   if (scene) lines.push(`【场景设定】场景「${scene.title || '场景'}」：地点 ${scene.location || '未指定'}；时间 ${scene.timeOfDay || '同场景保持一致'}${scene.summary ? `；概述：${String(scene.summary).replace(/[。；;\s]+$/u, '')}` : ''}。`)
+  const rows = listShots(script)
+  const rowIndex = rows.findIndex(row => row.shot.id === shot.id)
+  if (shot.continuationOf) lines.push(`【续接上一镜头】本镜头续接上一镜头（${shot.continuationOf}），必须承接上一镜头结尾的人物位置、动作方向、镜头运动、构图、光线与节奏继续完成剩余动作/剧情；不要重新起幅、不要重复上一镜头已经完成的动作，也不要切换场景或改换角色外观。`)
+  const nextShot = rowIndex >= 0 ? rows[rowIndex + 1]?.shot : null
+  if (nextShot?.continuationOf === shot.id) lines.push('【为下一镜头留续】本镜头结尾不要收死动作或定格，保持在动作进行中把表演、镜头运动自然交接到下一续接镜头。')
   lines.push(`【镜头语言】${shot.shotSize || '中景'}，${shot.cameraMovement || '固定机位'}；${shot.lens || style.lens}；运动起止带轻微缓入缓出。`)
   lines.push(`【主体表演与调度】${shot.subjectAction || shot.summary || '主体完成自然连贯的动作'}${shot.performance ? `；表演节奏：${shot.performance}` : ''}。`)
   if (shot.dialogue) {
@@ -478,12 +485,30 @@ export function autoScript({ title = '', sourceText = '', aspectRatio, resolutio
       timeOfDay: inferTime(paragraph),
     }
     const beats = splitBeats(paragraph)
-    const shots = []
+    // Scene-first planning: normally one shot per scene. Only very long scenes
+    // (estimated > 30s) are split into explicit continuation chunks so each shot
+    // stays within the 4-30s API range and the next chunk completes the action.
+    const chunks = []
+    let currentBeats = []
+    let currentChars = 0
     for (const beat of beats) {
+      const chars = Array.from(beat).length
+      if (currentBeats.length && currentChars + chars > 420) {
+        chunks.push(currentBeats)
+        currentBeats = []
+        currentChars = 0
+      }
+      currentBeats.push(beat)
+      currentChars += chars
+    }
+    if (currentBeats.length) chunks.push(currentBeats)
+    const shots = []
+    for (const [chunkIndex, chunk] of chunks.entries()) {
       if (shotIndex >= SHOT_LIMIT) break
+      const beat = chunk.join(' ')
       const dialogue = extractDialogue(beat)
       const visual = beat.replace(/[“"][^”"]{1,160}[”"]/g, '').replace(/[「『][^」』]{1,160}[」』]/g, '').trim() || beat
-      const duration = clampDuration(Math.round(4 + Math.min(6, visual.length / 28)))
+      const duration = clampDuration(Math.round(4 + Array.from(visual).length / 18))
       const shot = normalizeShot({
         id: `shot-${shotIndex + 1}`,
         title: `镜头 ${shotIndex + 1}`,
@@ -497,6 +522,8 @@ export function autoScript({ title = '', sourceText = '', aspectRatio, resolutio
         vfx: inferVfx(beat),
         sound: dialogue ? '对白清晰，环境底噪贴合场景，动作拟音同步' : '环境氛围声与动作拟音，音乐克制不抢叙事',
         dialogue,
+        transition: '硬切',
+        continuationOf: chunkIndex > 0 ? shots[shots.length - 1]?.id || null : null,
       }, { style, index: shotIndex, seen, scene: sceneMeta })
       shots.push(shot)
       shotIndex++
@@ -505,6 +532,9 @@ export function autoScript({ title = '', sourceText = '', aspectRatio, resolutio
       ...sceneMeta,
       shots,
     })
+    // Soften scene boundaries by default: the last shot of each scene dissolves
+    // smoothly into the next scene instead of hard-cutting.
+    if (shots.length) shots[shots.length - 1].transition = '溶解 0.5s'
   })
   const logline = source.split(/\n+/)[0]?.slice(0, 180) || title
   const script = normalizeScript({
@@ -540,7 +570,6 @@ export function adaptScriptToTarget(inputScript, targetDuration) {
   const targetRaw = Number(targetDuration)
   if (!Number.isFinite(targetRaw)) return script
   const target = Math.min(900, Math.max(4, Math.round(targetRaw)))
-  const desiredCount = Math.max(1, Math.min(30, Math.ceil(target / 6), Math.floor(target / 4)))
   const style = normalizeStyle(script.style)
   const firstScene = script.scenes[0] || { location: '', timeOfDay: '', summary: '' }
   const sceneMetaOf = sceneId => {
@@ -566,37 +595,9 @@ export function adaptScriptToTarget(inputScript, targetDuration) {
     return built
   }
 
-  while (shots.length < desiredCount) {
-    let longest = 0
-    for (let i = 1; i < shots.length; i++) {
-      if (Array.from(shots[i].summary || '').length > Array.from(shots[longest].summary || '').length) longest = i
-    }
-    const source = shots[longest]
-    const sourceScene = shotScene.get(source.id) || firstScene.id
-    const [firstPart, secondPart] = splitSummary(source.summary || source.subjectAction || source.title)
-    source.summary = firstPart || source.summary
-    source.subjectAction = firstPart || source.subjectAction
-    source.imagePrompt = ''
-    source.videoPrompt = ''
-    const second = rebuildShot({
-      id: newId('shot-'),
-      title: `${source.title || '镜头'}（续）`,
-      summary: secondPart || `${source.summary}（延续）`,
-      duration: 4,
-      shotSize: source.shotSize,
-      cameraMovement: source.cameraMovement,
-      lens: source.lens,
-      subjectAction: secondPart || source.subjectAction,
-      performance: source.performance,
-      lighting: source.lighting,
-      vfx: source.vfx,
-      sound: source.sound,
-      dialogue: '',
-      transition: source.transition,
-    }, sourceScene)
-    shots.splice(longest + 1, 0, second)
-  }
-  while (shots.length > desiredCount) {
+  // Too many shots for the requested total duration: merge adjacent shots (prefer same scene).
+  const maxShots = Math.max(1, Math.floor(target / 4))
+  while (shots.length > maxShots) {
     let pair = -1
     let best = Infinity
     for (let i = 0; i < shots.length - 1; i++) {
@@ -615,16 +616,79 @@ export function adaptScriptToTarget(inputScript, targetDuration) {
     first.summary = `${first.summary} ${second.summary}`.trim()
     first.subjectAction = `${first.subjectAction} ${second.subjectAction}`.trim()
     first.dialogue = [first.dialogue, second.dialogue].filter(Boolean).join(' / ').slice(0, 1000)
+    if (second.transition) first.transition = second.transition
     first.imagePrompt = ''
     first.videoPrompt = ''
     shotScene.delete(second.id)
     shots.splice(pair + 1, 1)
   }
-  const base = Math.floor(target / shots.length)
-  const remainder = target - base * shots.length
+
+  // A scene that cannot fit in 30s becomes two (or more) explicit continuation
+  // shots: the next clip completes the remaining action instead of starting over.
+  const minShots = Math.max(1, Math.ceil(target / 30))
+  while (shots.length < minShots) {
+    let longest = 0
+    for (let i = 1; i < shots.length; i++) {
+      if (Array.from(shots[i].summary || '').length > Array.from(shots[longest].summary || '').length) longest = i
+    }
+    const source = shots[longest]
+    const sourceScene = shotScene.get(source.id) || firstScene.id
+    const [firstPart, secondPart] = splitSummary(source.summary || source.subjectAction || source.title)
+    source.summary = firstPart || source.summary
+    source.subjectAction = firstPart || source.subjectAction
+    source.imagePrompt = ''
+    source.videoPrompt = ''
+    const originalTransition = source.transition
+    source.transition = '硬切'
+    const second = rebuildShot({
+      id: newId('shot-'),
+      title: `${source.title || '镜头'}（续）`,
+      summary: secondPart || `${source.summary}（延续）`,
+      duration: 4,
+      shotSize: source.shotSize,
+      cameraMovement: source.cameraMovement,
+      lens: source.lens,
+      subjectAction: secondPart || `${source.subjectAction}（延续）`,
+      performance: source.performance,
+      lighting: source.lighting,
+      vfx: source.vfx,
+      sound: source.sound,
+      dialogue: '',
+      transition: originalTransition || '硬切',
+      continuationOf: source.id,
+    }, sourceScene)
+    shots.splice(longest + 1, 0, second)
+  }
+
+  // Allocate target duration proportionally to content weight (not forced equal 5s),
+  // clamped to the API's 4..30s per-shot range.
+  const weights = shots.map(shot => Math.max(1, Array.from(`${shot.summary || ''}${shot.subjectAction || ''}`).length))
+  const durations = weights.map(() => 0)
+  const fixed = new Set()
+  for (;;) {
+    const active = shots.map((_, i) => i).filter(i => !fixed.has(i))
+    if (!active.length) break
+    const activeWeight = active.reduce((sum, i) => sum + weights[i], 0)
+    const fixedTotal = [...fixed].reduce((sum, i) => sum + durations[i], 0)
+    const remainingTarget = target - fixedTotal
+    let clamped = false
+    for (const i of active) {
+      const value = remainingTarget * weights[i] / activeWeight
+      if (value < 4) { durations[i] = 4; fixed.add(i); clamped = true; break }
+      if (value > 30) { durations[i] = 30; fixed.add(i); clamped = true; break }
+      durations[i] = value
+    }
+    if (!clamped) break
+  }
+  const floors = durations.map(value => Math.floor(value))
+  let remainder = target - floors.reduce((sum, value) => sum + value, 0)
+  const order = durations
+    .map((value, i) => ({ i, frac: value - floors[i] }))
+    .sort((a, b) => b.frac - a.frac)
+  for (let k = 0; k < remainder && order.length; k++) floors[order[k % order.length].i] += 1
   shots = shots.map((shot, i) => {
     const sceneId = shotScene.get(shot.id) || firstScene.id
-    const raw = { ...shot, duration: base + (i < remainder ? 1 : 0), imagePrompt: '', videoPrompt: '' }
+    const raw = { ...shot, duration: Math.min(30, Math.max(4, floors[i])), imagePrompt: '', videoPrompt: '' }
     const built = normalizeShot(raw, { style, index: i, seen: new Set(), scene: sceneMetaOf(sceneId) })
     shotScene.set(built.id, sceneId)
     return built
