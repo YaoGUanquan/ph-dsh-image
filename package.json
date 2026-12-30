@@ -1,6 +1,6 @@
 {
   "name": "ph-dsh-image",
-  "version": "0.3.13",
+  "version": "0.4.0",
   "description": "Generate images and scripted multi-shot videos through a user-configured new-api service, edit and dub videos with bundled FFmpeg, and work from chat or the DSH sidebar.",
   "type": "module",
   "private": true,
@@ -35,7 +35,7 @@
     }
   },
   "scripts": {
-    "test": "node --test test/package.test.js test/service.test.js test/update.test.js test/util.test.js test/video-provider.test.js test/video-vfx.test.js test/video-script.test.js test/media.test.js test/video-service.test.js test/video-timeline.test.js test/video-feedback.test.js",
+    "test": "node --test test/knowledge-engine.test.js test/knowledge-store.test.js test/package.test.js test/service.test.js test/update.test.js test/util.test.js test/video-provider.test.js test/video-vfx.test.js test/video-script.test.js test/media.test.js test/video-service.test.js test/video-timeline.test.js test/video-feedback.test.js",
     "check": "node --check index.js && node --check client.js"
   },
   "license": "MIT",
