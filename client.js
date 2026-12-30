@@ -2500,6 +2500,103 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
       )
     }
 
+    function VideoKnowledge({ project, onDraft, blocked }) {
+      const [library, setLibrary] = useState(null)
+      const [working, setWorking] = useState(false)
+      const [message, setMessage] = useState('')
+      const [query, setQuery] = useState('')
+      const [filter, setFilter] = useState('all')
+      const [page, setPage] = useState(0)
+      const [raw, setRaw] = useState('')
+      const [product, setProduct] = useState('')
+      const [dirty, setDirty] = useState(false)
+      const k = project && project.knowledge
+      const settings = library && library.settings
+      const button = (text, action, disabled) => h('button', { type: 'button', className: 'phimg-btn phimg-btn-sm', onClick: action, disabled: Boolean(working || disabled) }, text)
+      const prose = text => h('div', { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: '6px 0' } }, text)
+      async function sync(action) {
+        if (working) return
+        setWorking(true)
+        setMessage('')
+        try {
+          const body = action === 'load' ? {} : { settings }
+          if (action === 'import') {
+            const parsed = JSON.parse(raw)
+            body.importCards = Array.isArray(parsed) ? parsed : parsed && parsed.cards
+            if (!Array.isArray(body.importCards) || !body.importCards.length) throw new Error('需要非空案例数组或含 cards 数组的对象。')
+          }
+          const result = await api(action === 'load' ? 'video.knowledge.get' : 'video.knowledge.save', body)
+          setLibrary(result)
+          setDirty(false)
+          setPage(0)
+          if (action === 'import') setRaw('')
+          if (action !== 'load') setMessage(action === 'import' ? '已更新本地案例库并保存设置。' : '设置已保存。')
+        } catch (e) { setMessage(e.message || String(e)) }
+        finally { setWorking(false) }
+      }
+      function update(patch) {
+        setLibrary({ ...library, settings: { ...settings, ...patch } })
+        setDirty(true)
+        setMessage('')
+      }
+      function toggle(key, id) {
+        const ids = settings[key] || []
+        update({ [key]: ids.includes(id) ? ids.filter(x => x !== id) : ids.concat(id) })
+        setPage(0)
+      }
+      function preview(card, editable) {
+        return h('details', { key: card.id, className: 'phvid-card' },
+          h('summary', null, card.title, ' · ', card.category, editable && settings.favorites.includes(card.id) ? ' ★' : '', editable && settings.disabled.includes(card.id) ? ' · 已禁用' : ''),
+          h('div', { className: 'phimg-muted' }, [card.model, ...(card.tags || []), card.source].filter(Boolean).join(' · ')),
+          prose(card.script), prose(card.prompt),
+          editable ? h('div', { className: 'phvid-row' },
+            button(settings.favorites.includes(card.id) ? '取消收藏' : '收藏', () => toggle('favorites', card.id)),
+            button(settings.disabled.includes(card.id) ? '启用' : '禁用', () => toggle('disabled', card.id)),
+            button('用脚本新建', () => onDraft(card.script, ''), blocked || !card.script || settings.disabled.includes(card.id))) : null)
+      }
+      function management() {
+        if (!settings) return button('读取知识库', () => sync('load'))
+        const term = query.trim().toLowerCase()
+        const cards = library.cards.filter(c => (filter === 'all' || settings[filter].includes(c.id)) && (!term || [c.title, c.category, c.script, c.prompt, c.model, ...(c.tags || [])].join(' ').toLowerCase().includes(term)))
+        return h('fieldset', { disabled: working, style: { border: 0, minWidth: 0, padding: 0, margin: 0 } },
+          h('div', { className: 'phvid-grid2' },
+            [['enabled', '自动匹配案例'], ['preferMuse', '优先 Muse'], ['skills', '专业技能'], ['crossModel', '跨模型借鉴'], ['dedupe', '历史去重']].map(([key, label]) => h('label', { key }, h('input', { type: 'checkbox', checked: !!settings[key], onChange: e => update({ [key]: e.target.checked }) }), ' ', label)),
+            vSelect('创意模式', settings.mode, [['faithful','忠实还原'], ['pro','专业优化'], ['smart','智能创作'], ['bold','大胆创新'], ['free','导演自由发挥']], mode => update({ mode })),
+            vText('检索条数', settings.limit, value => update({ limit: Number(value) }), { type: 'number', min: 1, max: 20 }),
+            vText('注入上限', settings.inject, value => update({ inject: Number(value) }), { type: 'number', min: 0, max: Math.min(10, settings.limit) })),
+          vText('创意多样性 · ' + settings.diversity + '%', settings.diversity, value => update({ diversity: Number(value) }), { type: 'range', min: 0, max: 100 }),
+          h('div', { className: 'phvid-row' }, button(dirty ? '保存设置与收藏 *' : '已保存', () => sync('save'), !dirty), button('重新读取', () => sync('load'), dirty)),
+          h('details', null, h('summary', null, '导入 / 增量更新本地案例'),
+            h('div', { className: 'phimg-muted' }, '仅导入有权使用的 JSON 案例，按 ID 更新。提交时同时保存上方设置。'),
+            h('input', { type: 'file', accept: '.json,application/json', 'aria-label': '选择本地案例包', onChange: async e => {
+              const file = e.target.files[0]
+              e.target.value = ''
+              if (!file) return
+              setRaw('')
+              setWorking(true)
+              try {
+                if (file.size > 2 * 1024 * 1024) throw new Error('请拆分为不超过 2 MB 的案例包。')
+                setRaw(await file.text())
+                setMessage('')
+              } catch (err) { setMessage(err.message) } finally { setWorking(false) }
+            } }),
+            vArea('预览或粘贴 JSON 数组', raw, setRaw, { rows: 4, placeholder: '[{"id":"my-demo","title":"示例","category":"通用","tags":[],"model":"general","script":"脚本","prompt":"提示词","source":"原创"}]' }),
+            button('确认导入并保存', () => sync('import'), !raw.trim())),
+          h('div', { className: 'phvid-grid2' }, vText('搜索标题、标签或提示词', query, value => { setQuery(value); setPage(0) }), vSelect('案例范围', filter, [['all','全部'], ['favorites','已收藏'], ['disabled','已禁用']], value => { setFilter(value); setPage(0) })),
+          h('div', { className: 'phvid-row' }, `共 ${cards.length} 条 · 第 ${page + 1} 页`, button('上一页', () => setPage(page - 1), !page), button('下一页', () => setPage(page + 1), (page + 1) * 8 >= cards.length)),
+          cards.slice(page * 8, page * 8 + 8).map(c => preview(c, true)))
+      }
+      return h('details', { className: 'phvid-card', onToggle: e => { if (e.target === e.currentTarget && e.currentTarget.open && !library && !working) sync('load') } },
+        h('summary', null, '视频创作知识库', dirty ? ' · 未保存' : '', k ? ` · 当前项目 ${(k.matches || []).length} 条匹配` : ''),
+        k ? h('details', null, h('summary', null, '本项目参考与候选脚本'), prose(k.brief), prose(k.prompt),
+          (k.candidates || []).map((text, i) => h('div', { key: i }, prose(text), button('采用方案 ' + (i + 1) + ' 新建', () => onDraft(text, project.videoType || ''), blocked))),
+          (k.matches || []).map(card => preview(card, false))) : null,
+        h('details', null, h('summary', null, '商品资料 → 带货草稿'), vArea('粘贴商品名、规格、真实卖点与使用场景', product, setProduct, { rows: 4 }),
+          button('填入新建项目', () => onDraft('通过真实使用动作展示商品，只采用以下资料，不虚构功效、折扣或用户评价。\n' + product.trim(), 'ecommerce'), blocked || !product.trim())),
+        working || message ? h('div', { role: 'status', className: 'phvid-notice' }, working ? '处理中…' : message) : null,
+        management())
+    }
+
     function VideoTab(props) {
       const sessionId = props.sessionId
       const [status, setStatus] = useState(null)
@@ -5980,6 +6077,13 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
           busy ? h('div', { className: 'phvid-busy', role: 'status' }, busyLabelOf(busy)) : null,
           ffmpegBlock,
           projectList,
+          h(VideoKnowledge, { project: currentProject, blocked: !!busy || uploading, onDraft: (text, type) => {
+            if (showNew && newSource.trim() && !window.confirm('替换新建表单中的文案？已有项目不受影响。')) return
+            setShowNew(true)
+            setNewSource(text)
+            changeNewVideoType(type)
+            setNotice('已填入下方新建表单，请检查文案和参数后再创建。')
+          } }),
           newProjectForm,
           emptyState,
           currentProject ? stageTracker : null,

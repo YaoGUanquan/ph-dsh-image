@@ -1,6 +1,8 @@
 import { constants as fsConstants, promises as fs, existsSync } from 'node:fs'
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { createRequire } from 'node:module'
+import { createKnowledgeStore } from './knowledge/store.js'
+import { planKnowledge } from './knowledge/engine.js'
 import { validateVideoOutputDirectory } from './settings.js'
 import {
   ensureDirs,
@@ -336,6 +338,7 @@ export class VideoStudio {
     this.ctx = ctx
     this.studio = studio
     this.paths = options.paths || pluginPaths()
+    this.knowledgeStore = createKnowledgeStore(join(this.paths.videoProjectsDir, 'knowledge'))
     this.pluginVersion = options.pluginVersion || '0.0.0'
     this.dshVersion = options.dshVersion || ''
     this.projects = new Map()
@@ -446,6 +449,18 @@ export class VideoStudio {
     return project
   }
 
+  projectSummary(rows) {
+    const pricePerSecond = this.settings()?.videoPricePerSecond || 0.15
+    let totalDuration = 0, readyImages = 0, readyClips = 0
+    for (const row of rows) {
+      totalDuration += row.duration
+      if (row.image?.status === 'ready' && !row.image.stale) readyImages++
+      if (row.clip?.status === 'ready' && row.clip.mediaId) readyClips++
+    }
+    return { shotCount: rows.length, readyImages, readyClips, totalDuration,
+      estimatedAllCostUsd: Math.round(totalDuration * pricePerSecond * 100) / 100, pricePerSecond }
+  }
+
   publicProject(project, extra = {}) {
     const view = cloneForPublic(project)
     const rows = listShots(view.script).map(({ shot, scene }) => ({
@@ -458,12 +473,8 @@ export class VideoStudio {
     for (const media of view.media) media.url = `/ph-image/video-file/${view.id}/${media.id}`
     const mediaUrlById = new Map(view.media.map(media => [media.id, media.url]))
     for (const render of view.renders) {
-      const media = view.media.find(item => item.id === render.mediaId)
-      render.url = media ? media.url : ''
+      render.url = mediaUrlById.get(render.mediaId) || ''
     }
-    const runtimePrice = this.settings()?.videoPricePerSecond || 0.15
-    const readyImages = rows.filter(row => row.image.status === 'ready' && !row.image.stale).length
-    const readyClips = rows.filter(row => row.clip.status === 'ready' && row.clip.mediaId).length
     const videoType = getVideoType(view.videoType)
     return {
       ...view,
@@ -483,14 +494,7 @@ export class VideoStudio {
       shots: rows,
       stage: computeStage(view),
       timeline: this.buildTimelineView(view, mediaUrlById),
-      summary: {
-        shotCount: rows.length,
-        readyImages,
-        readyClips,
-        totalDuration: rows.reduce((sum, row) => sum + row.duration, 0),
-        estimatedAllCostUsd: Math.round(rows.reduce((sum, row) => sum + row.duration, 0) * runtimePrice * 100) / 100,
-        pricePerSecond: runtimePrice,
-      },
+      summary: this.projectSummary(rows),
       warnings: this.projectWarnings(view),
       ...extra,
     }
@@ -769,6 +773,25 @@ export class VideoStudio {
     })
   }
 
+  async knowledgePlan(input) {
+    const { settings, cards, history } = await this.knowledgeStore.get()
+    if (!settings.enabled) return null
+    return planKnowledge({ settings, cards, history, title: text(input.title, 200),
+      text: text(input.sourceText, 12000), videoType: getVideoType(input.videoType)?.id || '', seed: input.id || 'preview' })
+  }
+
+  async enrichDraft(project, script, videoType) {
+    const plan = await this.knowledgePlan({ id: project.id, title: script.title, sourceText: script.sourceText, videoType })
+    const rows = listShots(script)
+    if (plan?.prompt && rows.length === 1) {
+      const { shot } = rows[0]
+      shot.performance = text(`${shot.performance}；只借鉴与原文相符的手法，不增加人物、道具或功能，原运镜优先：${plan.prompt}`, 1000)
+      compilePromptsForScript(script)
+    }
+    project.knowledge = plan
+    if (plan?.candidates.length) await this.knowledgeStore.record([plan.matches[0].id]).catch(() => {})
+  }
+
   async createProject(input = {}) {
     const sessionId = text(input.sessionId, 200)
     if (!sessionId) fail('INVALID_REQUEST', '缺少会话 ID')
@@ -830,6 +853,7 @@ export class VideoStudio {
       videoType: videoType?.id || '',
       style: videoType ? videoTypeStyle(videoType) : undefined,
     })
+    await this.enrichDraft(project, project.script, project.videoType)
     for (const { shot } of listShots(project.script)) Object.assign(shot, emptyShotState())
     project.script.sourceText = project.sourceText
     this.projects.set(id, project)
@@ -1030,7 +1054,7 @@ export class VideoStudio {
     const rows = []
     for (const project of this.projects.values()) {
       if (!includeAll && sessionId && project.sessionId !== sessionId) continue
-      rows.push(this.publicProject(project))
+      rows.push(project)
     }
     rows.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
     return rows.map(row => ({
@@ -1038,13 +1062,13 @@ export class VideoStudio {
       title: row.title,
       sessionId: row.sessionId,
       videoType: row.videoType || '',
-      videoTypeLabel: row.videoTypeLabel || '通用',
+      videoTypeLabel: getVideoType(row.videoType)?.label || '通用',
       folder: row.folder,
       managedFolder: row.managedFolder === true,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
-      stage: row.stage,
-      summary: row.summary,
+      stage: computeStage(row),
+      summary: this.projectSummary(listShots(row.script).map(({ shot }) => shot)),
       latestRenderId: row.latestRenderId,
     }))
   }
@@ -1111,6 +1135,7 @@ export class VideoStudio {
           style: typeStyle || undefined,
         })
       if (input.script && targetDuration) script = adaptScriptToTarget(script, targetDuration)
+      if (!input.script) await this.enrichDraft(project, script, typeId)
       if (!script.sourceText && typeof input.sourceText === 'string') script.sourceText = text(input.sourceText, 180000)
       const oldCharacters = project.script?.characters || []
       if (!script.characters.length && oldCharacters.length) {

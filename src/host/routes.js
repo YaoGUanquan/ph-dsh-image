@@ -101,6 +101,8 @@ function methodMap(studio, video, updates) {
     'update.check': async () => updates.check(),
     'update.apply': async body => updates.apply(body),
     'video.projects.list': async body => video.listProjects(typeof body.sessionId === 'string' ? body.sessionId : '', { all: body.all === true }),
+    'video.knowledge.get': async () => video.knowledgeStore.get(),
+    'video.knowledge.save': async body => video.knowledgeStore.save(body),
     'video.project.create': async body => video.createProject(body),
     'video.project.rename': async body => video.renameProject(body),
     'video.project.relocate': async body => video.relocateProject(body),

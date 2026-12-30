@@ -312,6 +312,23 @@ async function createStudioAsset(studio, prompt, requestId) {
   return asset
 }
 
+test('knowledge enriches auto drafts; list summaries skip media and timeline expansion', async t => {
+  const { videoStudio } = await setup(t)
+  const input = { sessionId: SESSION, title: '厨房收纳', videoType: 'ecommerce', sourceText: '商品展示：收纳盒。', targetDuration: 15 }
+  const draft = await videoStudio.createProject(input)
+  assert.ok(draft.knowledge.matches.length)
+  assert.ok(draft.knowledge.candidates.length)
+  assert.equal(draft.shots.length, 1)
+  assert.ok(draft.shots[0].videoPrompt.includes(draft.knowledge.prompt))
+  assert.ok((await videoStudio.knowledgeStore.get()).history.includes(draft.knowledge.matches[0].id))
+  await videoStudio.knowledgeStore.save({ settings: { enabled: false } })
+  assert.equal((await videoStudio.createProject(input)).knowledge, null)
+  videoStudio.publicProject = () => { throw new Error('unexpected detail expansion') }
+  const row = videoStudio.listProjects(SESSION).find(item => item.id === draft.id)
+  assert.deepEqual(row.summary, draft.summary)
+  assert.equal(row.stage, draft.stage)
+})
+
 function sumDurations(project) {
   return project.shots.reduce((sum, shot) => sum + shot.duration, 0)
 }
