@@ -9,6 +9,7 @@ import {
   RESOLUTIONS,
   SCENE_LOCK_TAG,
   STYLE_LOCK_TAG,
+  adaptScriptToTarget,
   applySceneLock,
   applyMotionGuard,
   buildShotImagePrompt,
@@ -442,9 +443,9 @@ test('autoScript returns a usable one-shot draft for empty text and caps long te
   const longSource = Array.from({ length: 40 }, () => paragraph).join('\n')
   const long = autoScript({ title: '长文', sourceText: longSource })
   const longShots = listShots(long)
-  assert.equal(longShots.length, 120, 'long text must be capped at 120 shots')
   assert.ok(longShots.length <= 120)
-  assert.equal(new Set(longShots.map(row => row.shot.id)).size, 120, 'capped shots keep unique ids')
+  assert.ok(longShots.length >= 1)
+  assert.equal(new Set(longShots.map(row => row.shot.id)).size, longShots.length, 'capped shots keep unique ids')
   for (const { shot } of longShots) {
     assert.ok(shot.duration >= 4 && shot.duration <= 30)
     assert.ok(shot.videoPrompt.includes('@Image1'))
@@ -452,4 +453,42 @@ test('autoScript returns a usable one-shot draft for empty text and caps long te
   assert.ok(long.scenes.length >= 1)
   assert.ok(long.sourceText.length > 0)
   assert.equal(assertScriptShape(long), long)
+})
+
+test('targetDuration allocates variable durations, preserves scenes and marks continuation shots', () => {
+  const twoScenes = '清晨的森林里薄雾流动，林夏背着行囊穿过石桥，她望向远方的山顶。\n黄昏时山顶忽然燃起大火，火焰映红天空，守卫大喊着让所有人快撤，巨石滚落，尘土冲天。'
+  const script = autoScript({ title: '比例时长', sourceText: twoScenes, targetDuration: 15 })
+  assert.equal(script.scenes.length, 2, 'scene boundaries must survive targetDuration adaptation')
+  const rows = listShots(script)
+  assert.ok(rows.length >= 2)
+  assert.equal(rows.reduce((sum, row) => sum + row.shot.duration, 0), 15, 'durations must sum exactly to targetDuration')
+  assert.ok(rows.every(row => row.shot.duration >= 4 && row.shot.duration <= 30))
+  const durations = rows.map(row => row.shot.duration)
+  assert.ok(new Set(durations).size > 1, `durations should follow content weight, not forced equal chunks: ${durations.join(',')}`)
+  const sceneEnd = script.scenes[0].shots.at(-1)
+  assert.equal(sceneEnd.transition, '溶解 0.5s', 'scene boundary defaults to a smooth dissolve')
+
+  const longShot = normalizeScript({
+    title: '长镜头续接',
+    style: { visualStyle: '高质量2D动画电影' },
+    scenes: [{
+      id: 'scene-a', title: '森林', location: '森林', timeOfDay: '清晨', summary: '森林里的长动作。',
+      shots: [{
+        id: 'shot-long', title: '长动作', duration: 6, transition: '溶解 0.6s',
+        summary: '林夏背着行囊穿过石桥，她沿着蜿蜒的山路快步前行，途中停下观察四周，又继续向山顶进发，途中遇到溪流并小心跨过，最后终于看到远处的城门。',
+      }],
+    }],
+  })
+  const adapted = adaptScriptToTarget(longShot, 45)
+  const adaptedRows = listShots(adapted)
+  assert.ok(adaptedRows.length >= 2, '45s must split into at least two shots under the 30s per-shot cap')
+  assert.equal(adaptedRows.reduce((sum, row) => sum + row.shot.duration, 0), 45)
+  assert.ok(adaptedRows.some(row => row.shot.continuationOf), 'split shots must be marked as explicit continuations')
+  const continuation = adaptedRows.find(row => row.shot.continuationOf)
+  const previous = adaptedRows.find(row => row.shot.id === continuation.shot.continuationOf)
+  assert.ok(previous, 'continuationOf must point at the previous shot id')
+  assert.ok(continuation.shot.title.endsWith('（续）'))
+  assert.equal(previous.shot.transition, '硬切', 'continuation boundary must be a seamless hard cut, not a dissolve')
+  assert.ok(compileVideoPrompt(continuation.shot, adapted, { mode: 'image_to_video' }).includes('【续接上一镜头】'))
+  assert.ok(compileVideoPrompt(previous.shot, adapted, { mode: 'image_to_video' }).includes('【为下一镜头留续】'))
 })

@@ -337,7 +337,7 @@ test('renderSequence validates transitions, clips and aborts', async () => {
       clips: [{ path: fixtures.clipA }],
       output,
       tempDir: workTmp,
-      transition: { type: 'dissolve' },
+      transition: { type: 'wipe' },
     }),
     err => err.code === 'MEDIA_RENDER_FAILED' && err.message.includes('不支持的转场类型'),
   )
@@ -569,4 +569,30 @@ test('renderSequence supports per-boundary transitions array and validates its l
     }),
     err => err.code === 'MEDIA_RENDER_FAILED' && /transitions 长度/.test(err.message),
   )
+})
+
+test('renderSequence dissolves adjacent clips with overlap and crossfaded audio', async () => {
+  const output = join(root, 'dissolve.mp4')
+  const result = await renderSequence({
+    clips: [
+      { path: fixtures.clipA },
+      { path: fixtures.redClip },
+      { path: fixtures.greenClip },
+    ],
+    output,
+    width: 320,
+    height: 180,
+    fps: 30,
+    transition: { type: 'none' },
+    transitions: [
+      { type: 'dissolve', duration: 0.3 },
+      { type: 'dissolve', duration: 0.2 },
+    ],
+    tempDir: workTmp,
+  })
+  const info = await probeMedia(output)
+  assert.equal(info.hasVideo, true)
+  assert.equal(info.hasAudio, true)
+  // 1s + 0.8s + 0.8s minus 0.3s and 0.2s overlaps = 2.1s.
+  assert.ok(Math.abs(info.duration - 2.1) < 0.35, `duration=${info.duration}, result=${JSON.stringify(result)}`)
 })

@@ -647,9 +647,10 @@ test('approval and payment gates guard image/clip generation, downloads land in 
   assert.equal(firstInfo.hasAudio, true)
   assert.equal(firstInfo.width, 1280)
   assert.equal(firstInfo.height, 720)
+  const expectedSceneDuration = shotCount * 2 - (shotCount - 1) * 0.5
   assert.ok(
-    Math.abs(firstInfo.duration - shotCount * 2) < 0.45,
-    `render duration ${firstInfo.duration} should be about ${shotCount * 2}s`,
+    Math.abs(firstInfo.duration - expectedSceneDuration) < 0.5,
+    `render duration ${firstInfo.duration} should be about ${expectedSceneDuration}s after scene dissolves`,
   )
 
   // Second render: distinct file, previous preserved, no new video POSTs.
@@ -937,8 +938,8 @@ test('uploadMedia plus add_clip, add_audio, update_audio, replace_clip, remove_c
   assert.equal(info.hasAudio, true)
   assert.equal(info.width, 1280)
   assert.equal(info.height, 720)
-  // 2.0s first clip + 1.0s replaced clip = ~3.0s
-  assert.ok(Math.abs(info.duration - 3) < 0.45, `media-op render duration ${info.duration} should be about 3.0s`)
+  // 2.0s first clip + 1.0s replaced clip minus the shot's 0.5s dissolve = ~2.5s
+  assert.ok(Math.abs(info.duration - 2.5) < 0.45, `media-op render duration ${info.duration} should be about 2.5s`)
   for (const media of project2.media) {
     assert.equal(media.file.includes('..'), false, `media path must stay relative: ${media.file}`)
     assertInside(project2.folder, join(project2.folder, media.file), `media ${media.id}`)

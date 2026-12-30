@@ -21,6 +21,11 @@ const STORY = [
 ].join('\n')
 // One-sentence story -> one shot, no character keywords.
 const SHORT_STORY = '清晨的森林里薄雾流动，林夏背着行囊穿过石桥。'
+const THREE_SCENE_STORY = [
+  '清晨的森林里薄雾流动，林夏背着行囊穿过石桥。',
+  '午后的山谷中溪水流淌，林夏坐在石头上休息。',
+  '黄昏时山顶燃起篝火，林夏和同伴围坐取暖。',
+].join('\n')
 
 let fixtures = null
 
@@ -318,7 +323,7 @@ async function uploadFixturePng(videoStudio, projectId, name = 'storyboard.png')
 }
 
 async function approvedThreeShotProject(videoStudio, title) {
-  const created = await videoStudio.createProject({ sessionId: SESSION, title, sourceText: SHORT_STORY, targetDuration: 15 })
+  const created = await videoStudio.createProject({ sessionId: SESSION, title, sourceText: THREE_SCENE_STORY, targetDuration: 15 })
   assert.equal(created.shots.length, 3)
   await videoStudio.approveScript({ projectId: created.id })
   const board = await uploadFixturePng(videoStudio, created.id)
@@ -538,7 +543,7 @@ test('deleteFiles:true on a custom folder removes every plugin-managed entry but
 test('targetDuration plans 4/15/30s projects, setTargetDuration re-plans and resets approvals; invalid values rejected', async t => {
   const { videoStudio } = await setup(t)
 
-  for (const [targetDuration, expectedShots] of [[4, 1], [15, 3], [30, 5]]) {
+  for (const [targetDuration, expectedShots] of [[4, 1], [15, 1], [30, 1]]) {
     const project = await videoStudio.createProject({
       sessionId: SESSION, title: `Duration ${targetDuration}`, sourceText: SHORT_STORY, targetDuration,
     })
@@ -569,7 +574,7 @@ test('targetDuration plans 4/15/30s projects, setTargetDuration re-plans and res
 
   // --- setTargetDuration on an approved project ---
   const created = await videoStudio.createProject({ sessionId: SESSION, title: 'Replan', sourceText: SHORT_STORY, targetDuration: 15 })
-  assert.equal(created.shots.length, 3)
+  assert.equal(created.shots.length, 1)
   await videoStudio.approveScript({ projectId: created.id })
   const uploaded = await uploadFixturePng(videoStudio, created.id)
   for (const shot of created.shots) {
@@ -590,14 +595,14 @@ test('targetDuration plans 4/15/30s projects, setTargetDuration re-plans and res
   }
   const untouched = await videoStudio.getProject(created.id, { sync: false })
   assert.equal(untouched.targetDuration, 15)
-  assert.equal(untouched.shots.length, 3)
+  assert.equal(untouched.shots.length, 1)
   assert.notEqual(untouched.approvals.imagesAt, null, 'rejected setTargetDuration must not clear approvals')
   assert.notEqual(untouched.approvals.scriptAt, null)
 
   // valid re-plan to 30s
   const replanned = await videoStudio.setTargetDuration({ projectId: created.id, targetDuration: 30 })
   assert.equal(replanned.targetDuration, 30)
-  assert.equal(replanned.shots.length, 5)
+  assert.equal(replanned.shots.length, 1)
   assert.equal(sumDurations(replanned), 30)
   assert.ok(replanned.shots.every(shot => shot.duration >= 4 && shot.duration <= 30))
   assert.ok(replanned.shots.every(shot => shot.imagePrompt.length > 0 && shot.videoPrompt.includes(`生成 ${shot.duration} 秒`)))
@@ -605,8 +610,8 @@ test('targetDuration plans 4/15/30s projects, setTargetDuration re-plans and res
   assert.equal(replanned.approvals.imagesAt, null, 'image approval must be reset')
   assert.equal(replanned.script.approvedAt, null)
   assert.equal(replanned.stage, 'draft')
-  // No shot may keep a non-stale ready image when its compiled prompt changed, and newly created
-  // shots from the split start without an image.
+  // In scene-first planning a duration-only change keeps the same image prompt, so the
+  // existing keyframe stays valid (no false stale); its video prompt is regenerated.
   let staleReady = 0
   let freshImages = 0
   for (const shot of replanned.shots) {
@@ -616,8 +621,8 @@ test('targetDuration plans 4/15/30s projects, setTargetDuration re-plans and res
     }
     if (shot.image.status === 'ready' && shot.image.stale) staleReady += 1
   }
-  assert.ok(staleReady >= 1, 'shots whose prompt changed must mark their previous image stale')
-  assert.ok(freshImages < replanned.shots.length, 'newly split shots must not inherit ready images')
+  assert.equal(staleReady, 0, 'duration-only replanning must not falsely invalidate keyframes')
+  assert.equal(freshImages, replanned.shots.length, 'existing keyframes remain usable for a duration-only replan')
   const persisted = JSON.parse(await fs.readFile(videoStudio.projectFile(created.id), 'utf8'))
   assert.equal(persisted.targetDuration, 30)
   assert.equal(persisted.approvals.scriptAt, null)
@@ -629,7 +634,7 @@ test('targetDuration plans 4/15/30s projects, setTargetDuration re-plans and res
   assert.equal(savedProject.shots.length, 1)
   const saved = await videoStudio.saveScript({ projectId: savedProject.id, sourceText: SHORT_STORY, targetDuration: 15 })
   assert.equal(saved.targetDuration, 15)
-  assert.equal(saved.shots.length, 3)
+  assert.equal(saved.shots.length, 1)
   assert.equal(sumDurations(saved), 15)
   for (const shot of saved.shots) {
     assert.ok(shot.videoPrompt.includes(`生成 ${shot.duration} 秒`))
@@ -638,7 +643,7 @@ test('targetDuration plans 4/15/30s projects, setTargetDuration re-plans and res
   // Resaving the same project without arguments keeps the saved target duration.
   const resaved = await videoStudio.saveScript({ projectId: savedProject.id })
   assert.equal(resaved.targetDuration, 15)
-  assert.equal(resaved.shots.length, 3)
+  assert.equal(resaved.shots.length, 1)
   assert.equal(sumDurations(resaved), 15)
 
   // saveScript with an explicit structured script + targetDuration re-plans that script.
@@ -656,7 +661,7 @@ test('targetDuration plans 4/15/30s projects, setTargetDuration re-plans and res
   }
   const adapted = await videoStudio.saveScript({ projectId: scriptProject.id, script: customScript, targetDuration: 15 })
   assert.equal(adapted.targetDuration, 15)
-  assert.equal(adapted.shots.length, 3)
+  assert.equal(adapted.shots.length, 2)
   assert.equal(sumDurations(adapted), 15)
   assert.ok(adapted.shots.every(shot => shot.duration >= 4 && shot.duration <= 30))
   assert.ok(adapted.shots.every(shot => shot.imagePrompt.length > 0 && shot.videoPrompt.includes(`生成 ${shot.duration} 秒`)))
@@ -879,7 +884,7 @@ test('generateClips submits shot tasks concurrently (worker pool) and waitForPro
   const { videoStudio, mock } = await setup(t)
   mock.state.videoCreateDelayMs = 150
   const created = await videoStudio.createProject({
-    sessionId: SESSION, title: 'Parallel Clips', sourceText: SHORT_STORY, targetDuration: 15,
+    sessionId: SESSION, title: 'Parallel Clips', sourceText: THREE_SCENE_STORY, targetDuration: 15,
   })
   assert.equal(created.shots.length, 3, 'targetDuration=15 must plan 3 shots')
   await videoStudio.approveScript({ projectId: created.id })
@@ -1033,7 +1038,7 @@ test('regression: full story flow (script -> images -> clips -> render) still wo
   const preview = await videoStudio.previewProjectClips({ projectId: created.id })
   assert.deepEqual(preview.blockers, [])
   assert.equal(preview.items.every(item => item.action === 'generate'), true)
-  assert.equal(preview.totalDuration, 10)
+  assert.equal(preview.totalDuration, sumDurations(created))
 
   await videoStudio.generateClips({ projectId: created.id, confirmPaid: true })
   assert.equal(mock.state.videoCreates.length, 2)
@@ -1054,7 +1059,7 @@ test('regression: full story flow (script -> images -> clips -> render) still wo
   const info = await probeMedia(rendered.render.outputPath)
   assert.equal(info.hasVideo, true)
   assert.equal(info.hasAudio, true, 'merged render must preserve the clips native audio stream')
-  assert.ok(Math.abs(info.duration - 4) < 0.4, `render duration ${info.duration} should be about 2 x 2s`)
+  assert.ok(Math.abs(info.duration - 3.5) < 0.4, `render duration ${info.duration} should be about 2 x 2s minus the 0.5s scene dissolve`)
   assert.equal(rendered.project.stage, 'rendered')
   assertNoSecrets(rendered.project, 'regressed project')
 })
@@ -1140,7 +1145,7 @@ test('generateImages plans every shot of a multi-shot project with a reference c
   const created = await videoStudio.createProject({
     sessionId: SESSION,
     title: '三镜头角色短片',
-    sourceText: '主角是一名蓝色长发的女仆，她在清晨的森林里穿过石桥，望向远方的山顶。',
+    sourceText: THREE_SCENE_STORY,
     targetDuration: 15,
     characterAssetIds: [asset.id],
     characterName: '鲸鱼女仆',
@@ -1526,7 +1531,7 @@ test('style and character consistency: locks, per-shot references, composed refe
   const created = await videoStudio.createProject({
     sessionId: SESSION,
     title: 'Consistency Project',
-    sourceText: '鲸鱼女仆在客厅展示抱枕，林夏开心地接过抱枕。',
+    sourceText: '鲸鱼女仆在客厅展示抱枕。\n林夏开心地接过抱枕。',
     targetDuration: 10,
     characterAssetIds: [maidAsset.id],
     characterName: '鲸鱼女仆',
@@ -1632,8 +1637,11 @@ test('style and character consistency: locks, per-shot references, composed refe
   const createsBefore = mock.state.videoCreates.length
   await videoStudio.generateClips({ projectId: created.id, confirmPaid: true })
   assert.equal(mock.state.videoCreates.length, createsBefore + 2)
-  const videoCall = mock.state.videoCreates[createsBefore]
-  assert.ok(videoCall.utf8.includes('CUSTOM-VID-A'))
+  const videoCreates = mock.state.videoCreates.slice(createsBefore)
+  const videoCall = videoCreates.find(call => call.utf8.includes('CUSTOM-VID-A'))
+  assert.ok(videoCall, 'one clip payload must carry CUSTOM-VID-A')
+  const otherVideoCall = videoCreates.find(call => call !== videoCall)
+  assert.ok(otherVideoCall && otherVideoCall.utf8.includes('CUSTOM-VID-B'))
   assert.ok(videoCall.utf8.includes('【全局画风锁定】'), 'video payload must carry the style lock')
   assert.ok(videoCall.utf8.includes('【角色一致性锁定】'), 'video payload must carry the character lock')
   assert.ok(videoCall.utf8.includes('【运动硬性要求】'), 'video payload must still carry the motion guard')
@@ -1669,7 +1677,7 @@ test('scene locks reach video prompts and per-shot transitions drive rendering u
   const created = await videoStudio.createProject({
     sessionId: SESSION,
     title: 'Scene Consistency',
-    sourceText: '场景一致性测试。',
+    sourceText: '清晨的森林里薄雾流动。\n夜晚的营地里篝火燃起。',
     targetDuration: 10,
   })
   assert.equal(created.shots.length, 2)
@@ -1712,7 +1720,7 @@ test('scene locks reach video prompts and per-shot transitions drive rendering u
 
   const first = await videoStudio.renderProject({ projectId: created.id })
   assert.equal(first.render.transitions.length, 1)
-  assert.equal(first.render.transitions[0].type, 'fade')
+  assert.equal(first.render.transitions[0].type, 'dissolve')
   assert.equal(first.render.transitions[0].duration, 0.4)
   assert.equal(existsSync(first.render.outputPath), true)
 
@@ -1728,7 +1736,7 @@ test('scene locks reach video prompts and per-shot transitions drive rendering u
     operations: [{ op: 'set_transition', useScript: true }],
     render: true,
   })
-  assert.equal(restored.render.transitions[0].type, 'fade')
+  assert.equal(restored.render.transitions[0].type, 'dissolve')
   assert.equal(restored.render.transitions[0].duration, 0.4)
   assert.equal(restored.project.edit.transitionCustomized, false)
 })
