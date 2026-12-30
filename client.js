@@ -3348,15 +3348,16 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         let cancelled = false
         async function boot() {
           try {
-            const statusValue = await api('status').catch(() => null)
-            if (cancelled) return
-            if (statusValue) setStatus(statusValue)
+            const statusPromise = api('status').catch(() => null)
+            statusPromise.then(statusValue => {
+              if (!cancelled && statusValue) setStatus(statusValue)
+            })
             const rows = await api('video.projects.list', { sessionId })
             if (cancelled) return
             const list = Array.isArray(rows) ? rows : []
             setProjects(list)
             if (list.length) {
-              const full = await api('video.project.get', { projectId: list[0].id })
+              const full = await api('video.project.get', { projectId: list[0].id, sync: false })
               if (cancelled) return
               applyProject(full, { force: true })
             } else {
@@ -3505,7 +3506,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         const rows = Array.isArray(list) ? list : []
         if (!rows.length) return false
         try {
-          const full = await api('video.project.get', { projectId: rows[0].id })
+          const full = await api('video.project.get', { projectId: rows[0].id, sync: false })
           if (projectRef.current && projectRef.current.id) return false
           applyProject(full, { force: true })
           setClipPreview(null)
@@ -3570,7 +3571,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
       async function loadProject(id) {
         await run('load', async () => {
           setNotice('')
-          const next = await api('video.project.get', { projectId: id })
+          const next = await api('video.project.get', { projectId: id, sync: false })
           applyProject(next, { force: true })
           setClipPreview(null)
           setRebuildDuration('')
@@ -3720,7 +3721,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
             clearCurrentProjectState('')
             if (remaining.length) {
               try {
-                const full = await api('video.project.get', { projectId: remaining[0].id })
+                const full = await api('video.project.get', { projectId: remaining[0].id, sync: false })
                 applyProject(full, { force: true })
                 setClipPreview(null)
                 setSyncAt(phLocalClock())

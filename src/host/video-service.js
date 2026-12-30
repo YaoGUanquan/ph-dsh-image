@@ -1589,6 +1589,29 @@ export class VideoStudio {
       } catch (error) {
         runtimeError = error instanceof Error ? error.message : String(error)
       }
+      const pollResults = new Map()
+      if (runtime) {
+        const toPoll = pending.filter(task =>
+          task.providerTaskId
+          && task.status !== 'creating'
+          && task.status !== 'completed'
+          && Date.now() - (task.lastPolledAtMs || 0) >= POLL_THROTTLE_MS)
+        for (const task of toPoll) task.lastPolledAtMs = Date.now()
+        await Promise.all(toPoll.map(async task => {
+          try {
+            const data = await getVideoTask({
+              baseUrl: runtime.baseUrl,
+              apiKey: runtime.apiKey,
+              taskId: task.providerTaskId,
+              retryDelays: [150, 300],
+              timeoutMs: 4000,
+            })
+            pollResults.set(task.id, { data })
+          } catch (error) {
+            pollResults.set(task.id, { error })
+          }
+        }))
+      }
       for (const task of pending) {
         const shot = task.shotId ? findShot(project.script, task.shotId)?.shot : null
         if (task.status === 'creating' && !task.providerTaskId) {
@@ -1627,16 +1650,11 @@ export class VideoStudio {
           }
           continue
         }
-        if (Date.now() - (task.lastPolledAtMs || 0) < POLL_THROTTLE_MS) continue
-        task.lastPolledAtMs = Date.now()
+        const prefetched = pollResults.get(task.id)
+        if (!prefetched) continue
         try {
-          const data = await getVideoTask({
-            baseUrl: runtime.baseUrl,
-            apiKey: runtime.apiKey,
-            taskId: task.providerTaskId,
-            retryDelays: [400, 1000],
-            timeoutMs: 15000,
-          })
+          if (prefetched.error) throw prefetched.error
+          const data = prefetched.data
           const before = JSON.stringify([task.status, task.progress, task.deliveryStatus])
           this.applyTaskData(project, task, data)
           task.pollError = ''
