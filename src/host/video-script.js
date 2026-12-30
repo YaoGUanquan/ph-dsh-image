@@ -1,6 +1,7 @@
 import { clipText, ImageError, newId } from './util.js'
 import { expandCameraText, expandVfxText, inferCamera, inferVfx } from './video-vfx.js'
 import { getVideoType, videoTypeStyle } from './video-types.js'
+import { direction } from './video-creative.js'
 
 export const DEFAULT_STYLE = {
   visualStyle: '电影级写实数字摄影，材质细节清晰，真实光学与物理模拟',
@@ -466,7 +467,7 @@ function extractDialogue(beat) {
  * grouped into readable beats and turned into shots. It is intentionally editable
  * and gives the chat agent a solid structure to refine with its own language model.
  */
-export function autoScript({ title = '', sourceText = '', aspectRatio, resolution, targetDuration, videoType, style: styleOverride } = {}) {
+export function autoScript({ title = '', sourceText = '', shotPlan = 'auto', creativeSeed, aspectRatio, resolution, targetDuration, videoType, style: styleOverride } = {}) {
   const source = text(sourceText, 60000)
   const type = getVideoType(videoType)
   const fallbackStyle = {
@@ -481,11 +482,35 @@ export function autoScript({ title = '', sourceText = '', aspectRatio, resolutio
     const empty = normalizeScript({ title: title || '未命名视频', logline: title || '', style, scenes: [], ...(typeId ? { videoType: typeId } : {}) }, { title, fallbackStyle: style, videoType: typeId })
     return targetDuration ? adaptScriptToTarget(empty, targetDuration) : empty
   }
-  const paragraphs = source
-    .split(/\n+/)
-    .map(part => part.trim())
-    .filter(Boolean)
-    .slice(0, 40)
+  const paragraphs = []
+  const hardCuts = new Set()
+  let boundary = true
+  let place, time
+  const cut = /^(?:切到|转场|硬切|cut to)\s*[:：]\s*/i
+  for (const raw of source.split('\n')) {
+    const line = raw.trim()
+    if (!line) { if (shotPlan !== 'continuous') boundary = true; continue }
+    if (cut.test(line)) {
+      hardCuts.add(paragraphs.length - 1)
+      boundary = true
+    }
+    const body = line.replace(cut, '')
+    if (!body) continue
+    const nextPlace = PLACES.find(p => body.includes(p))
+    const nextTime = TIME_WORDS.find(([word]) => body.includes(word))?.[1]
+    const jump = (place && nextPlace && place !== nextPlace) || (time && nextTime && time !== nextTime) || /^(?:次日|翌日|多年后|与此同时|另一边|场景\s*\d+)/.test(body)
+    if (boundary || shotPlan === 'lines' || (shotPlan !== 'continuous' && jump)) {
+      if (paragraphs.length >= 40) break
+      paragraphs.push(body)
+      place = nextPlace
+      time = nextTime
+      boundary = false
+    } else {
+      paragraphs[paragraphs.length - 1] += ' ' + body
+      place ||= nextPlace
+      time ||= nextTime
+    }
+  }
   const scenes = []
   const seen = new Set()
   let shotIndex = 0
@@ -499,6 +524,7 @@ export function autoScript({ title = '', sourceText = '', aspectRatio, resolutio
       timeOfDay: inferTime(paragraph),
     }
     const beats = splitBeats(paragraph)
+    const card = direction(typeId, `${title} ${paragraph}`, creativeSeed || source.slice(0, 256), sceneIndex)
     // Scene-first planning: normally one shot per scene. Only very long scenes
     // (estimated > 30s) are split into explicit continuation chunks so each shot
     // stays within the 4-30s API range and the next chunk completes the action.
@@ -522,19 +548,19 @@ export function autoScript({ title = '', sourceText = '', aspectRatio, resolutio
       const beat = chunk.join(' ')
       const dialogue = extractDialogue(beat)
       const visual = beat.replace(/[“"][^”"]{1,160}[”"]/g, '').replace(/[「『][^」』]{1,160}[」』]/g, '').trim() || beat
-      const duration = clampDuration(Math.round(4 + Array.from(visual).length / 18))
+      const duration = clampDuration(Math.max(8, Math.round(5 + Array.from(visual).length / 18), Math.ceil(Array.from(dialogue).length / 4) + 1))
       const shot = normalizeShot({
         id: `shot-${shotIndex + 1}`,
-        title: `镜头 ${shotIndex + 1}`,
+        title: `镜头 ${shotIndex + 1} · ${card.name}${chunkIndex ? '（续）' : ''}`,
         summary: beat,
         duration,
-        shotSize: SHOT_SIZES[shotIndex % SHOT_SIZES.length],
-        cameraMovement: inferCamera(beat) || CAMERA_MOVES[shotIndex % CAMERA_MOVES.length],
+        shotSize: card.shotSize,
+        cameraMovement: inferCamera(beat) || card.cameraMovement,
         subjectAction: visual,
-        performance: dialogue ? '对白自然，口型与呼吸节奏贴合' : '动作连贯，情绪从起幅延续到落幅',
+        performance: (chunkIndex ? '承接上一段动作，不重复开场' : card.performance) + (dialogue ? '；口型与原对白同步' : ''),
         lighting: style.lighting,
         vfx: inferVfx(beat),
-        sound: dialogue ? '对白清晰，环境底噪贴合场景，动作拟音同步' : '环境氛围声与动作拟音，音乐克制不抢叙事',
+        sound: (dialogue ? '对白清晰；' : '') + card.sound,
         dialogue,
         transition: '硬切',
         continuationOf: chunkIndex > 0 ? shots[shots.length - 1]?.id || null : null,
@@ -548,7 +574,7 @@ export function autoScript({ title = '', sourceText = '', aspectRatio, resolutio
     })
     // Soften scene boundaries by default: the last shot of each scene dissolves
     // smoothly into the next scene instead of hard-cutting.
-    if (shots.length) shots[shots.length - 1].transition = '溶解 0.5s'
+    if (shots.length && !hardCuts.has(sceneIndex) && sceneIndex < paragraphs.length - 1) shots[shots.length - 1].transition = '溶解 0.5s'
   })
   const logline = source.split(/\n+/)[0]?.slice(0, 180) || title
   const script = normalizeScript({
@@ -577,8 +603,7 @@ function splitSummary(value) {
 
 /**
  * Re-plan a script to a requested total duration (seconds): split or merge
- * shots until each can be 4..30s, then distribute the target duration evenly.
- * Used for requests like “make a 15-second video” -> 3 x 5-second shots.
+ * shots until each can be 4..30s, then distribute by content weight.
  */
 export function adaptScriptToTarget(inputScript, targetDuration) {
   const script = normalizeScript(inputScript, { title: inputScript?.title })
@@ -664,7 +689,7 @@ export function adaptScriptToTarget(inputScript, targetDuration) {
       cameraMovement: source.cameraMovement,
       lens: source.lens,
       subjectAction: secondPart || `${source.subjectAction}（延续）`,
-      performance: source.performance,
+      performance: '承接上段动作与情绪，不重复开场，推进至本段落点',
       lighting: source.lighting,
       vfx: source.vfx,
       sound: source.sound,

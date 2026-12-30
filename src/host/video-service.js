@@ -822,6 +822,8 @@ export class VideoStudio {
     project.script = autoScript({
       title,
       sourceText: input.sourceText || '',
+      shotPlan: input.shotPlan,
+      creativeSeed: project.id,
       aspectRatio: project.styleDefaults.aspectRatio,
       resolution: project.styleDefaults.resolution,
       targetDuration: project.targetDuration || undefined,
@@ -1100,6 +1102,8 @@ export class VideoStudio {
         : autoScript({
           title: input.title || project.title,
           sourceText: input.sourceText ?? project.sourceText,
+          shotPlan: input.shotPlan,
+          creativeSeed: project.id,
           aspectRatio,
           resolution,
           targetDuration: targetDuration || undefined,

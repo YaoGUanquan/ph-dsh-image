@@ -2514,6 +2514,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
       const [showNew, setShowNew] = useState(false)
       const [newTitle, setNewTitle] = useState('')
       const [newSource, setNewSource] = useState('')
+      const [shotPlan, setShotPlan] = useState('auto')
       const [newVideoType, setNewVideoType] = useState('')
       const [newAspect, setNewAspect] = useState('')
       const [newResolution, setNewResolution] = useState('')
@@ -3794,6 +3795,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
             sessionId,
             title: newTitle.trim(),
             sourceText: newSource,
+            shotPlan,
             aspectRatio: newAspect || settings.videoDefaultAspect || '16:9',
             resolution: newResolution || settings.videoDefaultResolution || '1080p',
           }
@@ -5930,7 +5932,9 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         selectedNewType
           ? h('div', { className: 'phvid-footer-note' }, '类型「' + selectedNewType.label + '」：' + selectedNewType.description + ' 默认画幅 ' + selectedNewType.aspectRatio + '，建议总时长 ' + selectedNewType.suggestedDuration + ' 秒。配音建议：' + selectedNewType.voiceGuide)
           : h('div', { className: 'phvid-footer-note' }, '选择内置视频类型后会自动套用该类型的画面风格、光影、镜头、节奏、画幅、建议总时长与提示词约束；后续分镜图、视频片段、镜头组接和 TTS 配音都会沿用这套风格，仍可在脚本里微调。'),
-        vArea('故事 / 文案 / 分镜要点', newSource, setNewSource, { rows: 5, placeholder: '粘贴小说、故事或视频文案；插件会据此生成结构化脚本草稿（场景、镜头、提示词），之后可以逐项修改。' }),
+        vSelect('分镜策略', shotPlan, [['auto', '智能长镜头（推荐）'], ['continuous', '一镜到底优先'], ['lines', '按行分镜']], setShotPlan),
+        h('div', { className: 'phvid-footer-note' }, (shotPlan === 'auto' ? '单次换行延续动作，空行或明显时空变化切镜。' : shotPlan === 'continuous' ? '忽略换行与空行，尽量连续拍摄。' : '每个非空行独立成场。') + '行首写「切到：」可指定切镜。单镜 4–30 秒，超长内容分段续拍。'),
+        vArea('故事 / 文案 / 分镜要点', newSource, setNewSource, { rows: 5, placeholder: '她拿起杯子。\n镜头跟随她走向窗边。\n切到：夜晚的街道。' }),
         h('div', { className: 'phvid-grid2' },
           vSelect('默认画幅', newAspect || newAspectDefault, aspectOptions.map(item => [item, item]), setNewAspect),
           vSelect('默认清晰度', newResolution || newResolutionDefault, resolutionOptions.map(item => [item, item]), setNewResolution),

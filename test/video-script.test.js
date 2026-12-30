@@ -462,6 +462,30 @@ test('autoScript returns a usable one-shot draft for empty text and caps long te
   assert.equal(assertScriptShape(long), long)
 })
 
+test('direction follows genre, varies by seed and survives prompt compilation', () => {
+  const draft = (creativeSeed, videoType) => listShots(autoScript({ creativeSeed, videoType, sourceText: '开箱展示商品。', targetDuration: 15 }))[0].shot
+  const a = draft('a')
+  assert.match(a.title, /材质谜面|使用中的证据/)
+  assert.ok(a.videoPrompt.includes(a.performance))
+  assert.equal(a.performance, draft('a').performance)
+  assert.notEqual(a.performance, draft('b').performance)
+  assert.match(draft('a', 'funny_short').title, /慢半拍|过度郑重/)
+})
+
+test('continuous actions, selective cuts and explicit line planning', () => {
+  const sourceText = '她拿起杯子。\n她走向窗边。\n她低头喝水。'
+  const plan = (source, shotPlan, targetDuration = 15) => listShots(autoScript({ sourceText: source, shotPlan, targetDuration })).map(row => row.shot)
+  assert.deepEqual(plan(sourceText).map(s => s.duration), [15])
+  assert.equal(plan(sourceText, 'lines').length, 3)
+  assert.equal(plan('客厅里。\n\n街道上。', 'continuous').length, 1)
+  assert.equal(plan(sourceText + '\n\n她放下杯子。').length, 2)
+  const mixed = plan(sourceText + '\n切到：街道上。', 'continuous')
+  assert.equal(mixed.length, 2)
+  assert.equal(mixed[0].transition, '硬切')
+  const long = plan(sourceText, 'continuous', 39)
+  assert.equal(long[1].continuationOf, long[0].id)
+})
+
 test('targetDuration allocates variable durations, preserves scenes and marks continuation shots', () => {
   const twoScenes = '清晨的森林里薄雾流动，林夏背着行囊穿过石桥，她望向远方的山顶。\n黄昏时山顶忽然燃起大火，火焰映红天空，守卫大喊着让所有人快撤，巨石滚落，尘土冲天。'
   const script = autoScript({ title: '比例时长', sourceText: twoScenes, targetDuration: 15 })

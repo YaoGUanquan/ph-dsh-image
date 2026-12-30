@@ -1531,6 +1531,7 @@ test('style and character consistency: locks, per-shot references, composed refe
   const created = await videoStudio.createProject({
     sessionId: SESSION,
     title: 'Consistency Project',
+    shotPlan: 'lines',
     sourceText: '鲸鱼女仆在客厅展示抱枕。\n林夏开心地接过抱枕。',
     targetDuration: 10,
     characterAssetIds: [maidAsset.id],
