@@ -2,7 +2,7 @@ import { createReadStream } from 'node:fs'
 import { promises as fs } from 'node:fs'
 import { ImageError, fail } from './util.js'
 
-const MAX_BODY_BYTES = 46 * 1024 * 1024
+const MAX_BODY_BYTES = 72 * 1024 * 1024
 
 function writeJson(res, status, payload) {
   const text = JSON.stringify(payload)
@@ -51,16 +51,19 @@ async function readJsonBody(req) {
   return parsed
 }
 
-function methodMap(studio, updates) {
+function methodMap(studio, video, updates) {
   return {
     'status': async () => ({
       settings: await studio.settingsView(),
       update: await updates.lastState(),
+      video: await video.status(),
     }),
     'settings.get': async () => studio.settingsView(),
     'settings.save': async body => studio.saveSettingsWithSecret(body),
     'settings.clearKey': async () => studio.clearApiKey(),
+    'settings.clearVideoKey': async () => studio.clearVideoApiKey(),
     'settings.test': async body => studio.testConnection(body),
+    'settings.testVideo': async body => studio.testVideoConnection(body),
     'models.list': async () => ({ models: await studio.listModels() }),
     'generate': async body => studio.startGeneration({
       sessionId: body.sessionId,
@@ -96,11 +99,36 @@ function methodMap(studio, updates) {
     'update.state': async () => updates.lastState(),
     'update.check': async () => updates.check(),
     'update.apply': async body => updates.apply(body),
+    'video.projects.list': async body => video.listProjects(typeof body.sessionId === 'string' ? body.sessionId : ''),
+    'video.project.create': async body => video.createProject(body),
+    'video.project.get': async body => video.getProject(body.projectId),
+    'video.project.saveScript': async body => video.saveScript(body),
+    'video.project.compilePrompts': async body => video.compilePrompts(body),
+    'video.project.approveScript': async body => video.approveScript(body),
+    'video.project.generateImages': async body => video.generateImages(body),
+    'video.project.waitImages': async body => video.waitForProjectImages(body),
+    'video.project.approveImages': async body => video.approveImages(body),
+    'video.project.setShotImage': async body => video.setShotImage(body),
+    'video.project.previewClips': async body => video.previewProjectClips(body),
+    'video.project.generateClips': async body => video.generateClips(body),
+    'video.project.waitClips': async body => video.waitForProjectClips(body),
+    'video.project.uploadMedia': async body => video.uploadMedia(body),
+    'video.project.extractFrame': async body => video.extractFrame(body),
+    'video.project.timelineAssets': async body => video.ensureTimelineAssets(body),
+    'video.project.voiceover': async body => video.generateVoiceover(body),
+    'video.project.edit': async body => video.editProject(body),
+    'video.project.render': async body => video.renderProject(body),
+    'video.generate.preview': async body => video.previewStandalone(body),
+    'video.generate': async body => video.createStandaloneVideo(body),
+    'video.vfxCatalog': async body => video.vfxCatalog({ query: body.query, category: body.category }),
+    'video.tasks.list': async body => video.listStandaloneTasks(typeof body.sessionId === 'string' ? body.sessionId : ''),
+    'video.tasks.get': async body => video.getStandaloneTask(body.taskId),
+    'video.tasks.wait': async body => video.waitForStandaloneTask(body.taskId, body),
   }
 }
 
-export function registerRoutes(ctx, { studio, updates, fence, ready = Promise.resolve() }) {
-  const methods = methodMap(studio, updates)
+export function registerRoutes(ctx, { studio, video, updates, fence, ready = Promise.resolve() }) {
+  const methods = methodMap(studio, video, updates)
   return ctx.effect(() => ctx.webServer.register({
     auth: 'anonymous',
     kind: 'prefix',
@@ -151,6 +179,81 @@ export function registerRoutes(ctx, { studio, updates, fence, ready = Promise.re
               res.destroy()
             } catch {}
           })
+          stream.pipe(res)
+          return
+        }
+        if (pathname.startsWith('/ph-image/video-file/')) {
+          if (req.method !== 'GET' && req.method !== 'HEAD') {
+            writeJson(res, 405, { ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'method not allowed' } })
+            return
+          }
+          const rest = pathname.slice('/ph-image/video-file/'.length).split('/')
+          if (rest.length !== 2 || !rest.every(part => /^[A-Za-z0-9_-]+$/.test(part))) {
+            writeJson(res, 404, { ok: false, error: { code: 'NOT_FOUND', message: 'not found' } })
+            return
+          }
+          let resolved
+          try {
+            resolved = await video.resolveMediaFile(decodeURIComponent(rest[0]), decodeURIComponent(rest[1]))
+          } catch (error) {
+            if (error instanceof ImageError && error.status === 404) {
+              writeJson(res, 404, { ok: false, error: { code: 'NOT_FOUND', message: 'not found' } })
+              return
+            }
+            throw error
+          }
+          const { media, file, stat } = resolved
+          const headers = {
+            'Content-Type': media.mime || 'application/octet-stream',
+            'Cache-Control': 'private, max-age=3600',
+            'X-Content-Type-Options': 'nosniff',
+            'Content-Disposition': 'inline',
+            'Accept-Ranges': 'bytes',
+          }
+          const range = req.headers.range
+          if (range) {
+            const match = /^bytes=(\d*)-(\d*)$/.exec(String(range).trim())
+            if (!match || (match[1] === '' && match[2] === '')) {
+              res.writeHead(416, { ...headers, 'Content-Range': `bytes */${stat.size}` })
+              res.end()
+              return
+            }
+            let start
+            let end
+            if (match[1] === '') {
+              const suffix = Number(match[2])
+              start = Math.max(0, stat.size - suffix)
+              end = stat.size - 1
+            } else {
+              start = Number(match[1])
+              end = match[2] === '' ? stat.size - 1 : Math.min(stat.size - 1, Number(match[2]))
+            }
+            if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= stat.size) {
+              res.writeHead(416, { ...headers, 'Content-Range': `bytes */${stat.size}` })
+              res.end()
+              return
+            }
+            res.writeHead(206, {
+              ...headers,
+              'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+              'Content-Length': end - start + 1,
+            })
+            if (req.method === 'HEAD') {
+              res.end()
+              return
+            }
+            const stream = createReadStream(file, { start, end })
+            stream.on('error', () => { try { res.destroy() } catch {} })
+            stream.pipe(res)
+            return
+          }
+          res.writeHead(200, { ...headers, 'Content-Length': stat.size })
+          if (req.method === 'HEAD') {
+            res.end()
+            return
+          }
+          const stream = createReadStream(file)
+          stream.on('error', () => { try { res.destroy() } catch {} })
           stream.pipe(res)
           return
         }

@@ -35,7 +35,7 @@
     }
   },
   "scripts": {
-    "test": "node --test test/package.test.js test/service.test.js test/update.test.js test/util.test.js",
+    "test": "node --test test/package.test.js test/service.test.js test/update.test.js test/util.test.js test/video-provider.test.js test/video-vfx.test.js test/video-script.test.js test/media.test.js test/video-service.test.js test/video-timeline.test.js",
     "check": "node --check index.js && node --check client.js"
   },
   "license": "MIT",

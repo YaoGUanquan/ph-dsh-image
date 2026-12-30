@@ -20,7 +20,9 @@ export function pluginPaths() {
     assetsDir: join(data, 'assets'),
     masksDir: join(data, 'masks'),
     boardsDir: join(data, 'boards'),
+    videoProjectsDir: join(data, 'video-projects'),
     tempDir: join(cache, 'tmp'),
+    videoTempDir: join(cache, 'video'),
     settings: join(data, 'settings.json'),
     assets: join(data, 'assets.json'),
     jobs: join(data, 'jobs.json'),
@@ -29,7 +31,7 @@ export function pluginPaths() {
 }
 
 export function ensureDirs(paths) {
-  for (const dir of [paths.data, paths.cache, paths.assetsDir, paths.masksDir, paths.boardsDir, paths.tempDir]) {
+  for (const dir of [paths.data, paths.cache, paths.assetsDir, paths.masksDir, paths.boardsDir, paths.videoProjectsDir, paths.tempDir, paths.videoTempDir]) {
     mkdirSync(dir, { recursive: true })
   }
 }

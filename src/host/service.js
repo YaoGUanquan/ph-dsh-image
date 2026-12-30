@@ -3,14 +3,21 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   CREDENTIAL_KEY,
+  DEFAULT_VIDEO_ASPECTS,
+  DEFAULT_VIDEO_RESOLUTIONS,
   DEFAULT_QUALITIES,
   DEFAULT_SIZES,
+  VIDEO_CREDENTIAL_KEY,
+  deleteCredential,
   deleteApiKey,
   loadSettings,
+  readCredentialBundle,
   readApiKey,
   saveSettings,
   settingsSummary,
+  validateVideoOutputDirectory,
   validateOutputDirectory,
+  writeCredential,
   writeApiKey,
 } from './settings.js'
 import {
@@ -43,6 +50,7 @@ import {
   generateImages,
   listModels,
 } from './provider.js'
+import { videoApiRoot } from './video-provider.js'
 
 const JOB_HISTORY_LIMIT = 100
 const NODE_WIDTH = 340
@@ -170,11 +178,13 @@ export class ImageStudio {
   }
 
   async settingsView() {
-    const credential = await this.credentials()
+    const credential = await readCredentialBundle(this.ctx)
     return {
       ...settingsSummary(this.settings, credential, this.pluginVersion, this.dshVersion),
       sizes: DEFAULT_SIZES,
       qualities: DEFAULT_QUALITIES,
+      videoAspects: DEFAULT_VIDEO_ASPECTS,
+      videoResolutions: DEFAULT_VIDEO_RESOLUTIONS,
     }
   }
 
@@ -182,36 +192,69 @@ export class ImageStudio {
     const candidateBase = String(input.baseUrl ?? this.settings.baseUrl ?? '').trim()
     const baseUrl = candidateBase ? normalizeBaseUrl(candidateBase) : ''
     const origin = baseOrigin(baseUrl)
-    const credential = await this.credentials()
+    const credential = await readCredentialBundle(this.ctx)
     const newKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : ''
     const clearKey = input.clearKey === true
+    const newVideoKey = typeof input.videoApiKey === 'string' ? input.videoApiKey.trim() : ''
+    const clearVideoKey = input.clearVideoKey === true
     if (newKey && /[\r\n]/.test(newKey)) fail('INVALID_API_KEY', 'API Key 不能包含换行符')
     if (newKey.length > 8000) fail('INVALID_API_KEY', 'API Key 过长')
     if (newKey && clearKey) fail('INVALID_SETTINGS', '不能同时设置和清除 API Key')
+    if (newVideoKey && /[\r\n]/.test(newVideoKey)) fail('INVALID_API_KEY', '视频 API Key 不能包含换行符')
+    if (newVideoKey.length > 8000) fail('INVALID_API_KEY', '视频 API Key 过长')
+    if (newVideoKey && clearVideoKey) fail('INVALID_SETTINGS', '不能同时设置和清除视频 API Key')
     const storedOrigin = baseOrigin(credential?.origin || '')
     if (!newKey && !clearKey && credential?.apiKey && origin && origin !== storedOrigin) {
       fail('API_KEY_REQUIRED_FOR_NEW_ORIGIN', '服务地址的主机已更改，请重新输入 API Key 后再保存')
     }
     if (newKey && !baseUrl) fail('INVALID_SETTINGS', '填写 API Key 前请先填写服务地址')
+    const candidateVideoBase = String(input.videoBaseUrl ?? this.settings.videoBaseUrl ?? '').trim()
+    const videoBaseUrl = candidateVideoBase ? normalizeBaseUrl(candidateVideoBase) : ''
+    const effectiveVideoOrigin = baseOrigin(videoBaseUrl || baseUrl)
+    const storedVideoOrigin = baseOrigin(credential?.videoOrigin || '')
+    if (videoBaseUrl && !newVideoKey && !clearVideoKey && credential?.videoApiKey && effectiveVideoOrigin && effectiveVideoOrigin !== storedVideoOrigin) {
+      fail('VIDEO_API_KEY_REQUIRED_FOR_NEW_ORIGIN', '视频服务地址的主机已更改，请重新输入视频 API Key 后再保存')
+    }
+    if (newVideoKey && !effectiveVideoOrigin) fail('INVALID_SETTINGS', '填写视频 API Key 前请先填写视频服务地址或共用服务地址')
+    const current = this.settings
     const next = {
       baseUrl,
-      generateModel: input.generateModel,
-      editModel: input.editModel,
-      outputDir: input.outputDir,
-      defaultSize: input.defaultSize,
-      defaultQuality: input.defaultQuality,
-      defaultCount: input.defaultCount,
+      generateModel: input.generateModel ?? current.generateModel,
+      editModel: input.editModel ?? current.editModel,
+      outputDir: input.outputDir ?? current.outputDir,
+      defaultSize: input.defaultSize ?? current.defaultSize,
+      defaultQuality: input.defaultQuality ?? current.defaultQuality,
+      defaultCount: input.defaultCount ?? current.defaultCount,
+      videoBaseUrl,
+      videoModel: input.videoModel ?? current.videoModel,
+      videoOutputDir: input.videoOutputDir ?? current.videoOutputDir,
+      videoDefaultDuration: input.videoDefaultDuration ?? current.videoDefaultDuration,
+      videoDefaultAspect: input.videoDefaultAspect ?? current.videoDefaultAspect,
+      videoDefaultResolution: input.videoDefaultResolution ?? current.videoDefaultResolution,
+      videoPricePerSecond: input.videoPricePerSecond ?? current.videoPricePerSecond,
+      ttsModel: input.ttsModel ?? current.ttsModel,
+      ttsVoice: input.ttsVoice ?? current.ttsVoice,
+      ffmpegPath: input.ffmpegPath ?? current.ffmpegPath,
+      ffprobePath: input.ffprobePath ?? current.ffprobePath,
     }
-    await validateOutputDirectory({ outputDir: normalizeDirectory(input.outputDir) })
+    await validateOutputDirectory({ outputDir: normalizeDirectory(next.outputDir) })
+    await validateVideoOutputDirectory({ videoOutputDir: normalizeDirectory(next.videoOutputDir) })
     const persisted = await saveSettings(this.paths.settings, next)
     if (clearKey) await deleteApiKey(this.ctx, CREDENTIAL_KEY)
     else if (newKey) await writeApiKey(this.ctx, CREDENTIAL_KEY, newKey, origin)
+    if (clearVideoKey) await deleteCredential(this.ctx, VIDEO_CREDENTIAL_KEY)
+    else if (newVideoKey) await writeCredential(this.ctx, VIDEO_CREDENTIAL_KEY, newVideoKey, effectiveVideoOrigin)
     this.settings = persisted
     return this.settingsView()
   }
 
   async clearApiKey() {
     await deleteApiKey(this.ctx, CREDENTIAL_KEY)
+    return this.settingsView()
+  }
+
+  async clearVideoApiKey() {
+    await deleteCredential(this.ctx, VIDEO_CREDENTIAL_KEY)
     return this.settingsView()
   }
 
@@ -252,6 +295,57 @@ export class ImageStudio {
     const baseUrl = this.settings.baseUrl
     const apiKey = await this.resolveApiKeyFor(baseUrl)
     return listModels({ baseUrl, apiKey })
+  }
+
+  async resolveVideoRuntime() {
+    if (!this.settings.videoBaseUrl && !this.settings.baseUrl) {
+      fail('NOT_CONFIGURED', '尚未配置 new-api 服务地址，请先在设置中填写')
+    }
+    const baseUrl = this.settings.videoBaseUrl || this.settings.baseUrl
+    const credential = await readCredentialBundle(this.ctx)
+    const origin = baseOrigin(baseUrl)
+    let apiKey = ''
+    if (credential.videoApiKey && baseOrigin(credential.videoOrigin) === origin) apiKey = credential.videoApiKey
+    else if (credential.apiKey && baseOrigin(credential.origin) === origin) apiKey = credential.apiKey
+    if (!apiKey) {
+      fail('VIDEO_API_KEY_MISSING', '尚未配置可用的视频 API Key。请在设置中填写视频 API Key，或让视频服务与图片服务共用同一地址和密钥')
+    }
+    await validateVideoOutputDirectory(this.settings)
+    return {
+      baseUrl,
+      apiKey,
+      model: this.settings.videoModel || 'muse-video-2.0',
+      outputDir: this.settings.videoOutputDir,
+      pricePerSecond: this.settings.videoPricePerSecond || 0.15,
+      ttsModel: this.settings.ttsModel || 'tts-1',
+      ttsVoice: this.settings.ttsVoice || 'alloy',
+    }
+  }
+
+  async testVideoConnection(input = {}) {
+    const candidate = String(input.videoBaseUrl ?? this.settings.videoBaseUrl ?? this.settings.baseUrl ?? '').trim()
+    if (!candidate) fail('NOT_CONFIGURED', '请先填写视频服务地址')
+    const baseUrl = normalizeBaseUrl(candidate)
+    const explicitVideoKey = typeof input.videoApiKey === 'string' ? input.videoApiKey.trim() : ''
+    let apiKey = explicitVideoKey
+    if (!apiKey) {
+      const credential = await readCredentialBundle(this.ctx)
+      const origin = baseOrigin(baseUrl)
+      if (credential.videoApiKey && baseOrigin(credential.videoOrigin) === origin) apiKey = credential.videoApiKey
+      else if (credential.apiKey && baseOrigin(credential.origin) === origin) apiKey = credential.apiKey
+    }
+    if (!apiKey) fail('VIDEO_API_KEY_MISSING', '尚未配置可用的视频 API Key')
+    const models = await listModels({ baseUrl: videoApiRoot(baseUrl), apiKey })
+    return {
+      ok: true,
+      models,
+      message: models.length
+        ? `连接成功，读取到 ${models.length} 个模型。视频生成固定使用 /videos 异步接口；模型存在不代表该分组已开通视频权限。`
+        : '连接成功，但服务没有返回模型列表；请手动填写视频模型名称。',
+      warning: baseUrl.startsWith('http:') && !/\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(baseUrl)
+        ? '服务地址使用明文 HTTP；如非本机或可信内网，建议改用 HTTPS。'
+        : '',
+    }
   }
 
   async requireReady() {

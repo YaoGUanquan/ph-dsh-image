@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url'
 import { ImageStudio } from './src/host/service.js'
 import { registerRoutes } from './src/host/routes.js'
 import { registerImageTools } from './src/host/tools.js'
+import { registerVideoTools } from './src/host/video-tools.js'
+import { VideoStudio } from './src/host/video-service.js'
 import { UpdateManager } from './src/host/update.js'
 import { pluginPaths } from './src/host/storage.js'
 
@@ -68,6 +70,7 @@ export async function apply(ctx) {
   }
 
   const studio = new ImageStudio(ctx, { pluginVersion, dshVersion })
+  const video = new VideoStudio(ctx, studio, { pluginVersion, dshVersion, paths })
   const updates = new UpdateManager(ctx, {
     paths,
     currentVersion: pluginVersion,
@@ -75,13 +78,16 @@ export async function apply(ctx) {
   })
   const ready = (async () => {
     await studio.init()
+    await video.init()
     await updates.init()
   })()
   ready.catch(() => {})
 
-  ctx.effect(() => registerRoutes(ctx, { studio, updates, fence, ready }), 'ph-dsh-image: routes')
+  ctx.effect(() => registerRoutes(ctx, { studio, video, updates, fence, ready }), 'ph-dsh-image: routes')
   ctx.effect(() => registerImageTools(ctx, studio, ready), 'ph-dsh-image: tools')
+  ctx.effect(() => registerVideoTools(ctx, studio, video, ready), 'ph-dsh-image: video tools')
   ctx.effect(() => async () => {
     await studio.dispose()
+    await video.dispose()
   }, 'ph-dsh-image: dispose')
 }

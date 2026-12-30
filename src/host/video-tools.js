@@ -1,0 +1,524 @@
+import { ImageError } from './util.js'
+
+const OUTPUT_SCHEMA = {
+  type: 'object',
+  properties: {
+    ok: { type: 'boolean' },
+    message: { type: 'string' },
+    outcomeUnknown: { type: 'boolean' },
+    project: { type: 'object', additionalProperties: true },
+    task: { type: 'object', additionalProperties: true },
+    render: { type: 'object', additionalProperties: true },
+    preview: { type: 'object', additionalProperties: true },
+    requiresConfirmation: { type: 'boolean' },
+    details: { type: 'object', additionalProperties: true },
+  },
+  required: ['ok', 'message'],
+  additionalProperties: true,
+}
+
+function renderText(_args, value) {
+  return [{ type: 'text', text: value.message }]
+}
+
+function errorOutcome(error) {
+  if (error instanceof ImageError) {
+    const outcomeUnknown = ['VIDEO_CREATE_UNKNOWN', 'VIDEO_WAIT_TIMEOUT', 'PROVIDER_TIMEOUT', 'CANCELLED'].includes(error.code)
+    return {
+      ok: false,
+      message: error.message,
+      outcomeUnknown,
+      details: { code: error.code },
+    }
+  }
+  return {
+    ok: false,
+    message: `视频操作失败：${error instanceof Error ? error.message : String(error)}`,
+    details: { code: 'INTERNAL' },
+  }
+}
+
+function projectSummary(project) {
+  const lines = []
+  lines.push(`项目 ${project.id}「${project.title}」阶段：${project.stage}`)
+  lines.push(`项目文件夹：${project.folder}`)
+  lines.push(`镜头 ${project.summary.shotCount} 个，图片就绪 ${project.summary.readyImages}，视频片段就绪 ${project.summary.readyClips}；脚本${project.approvals.scriptAt ? '已' : '未'}确认，分镜图${project.approvals.imagesAt ? '已' : '未'}确认。`)
+  for (const shot of project.shots) {
+    const image = shot.image?.status === 'ready' ? `图片就绪${shot.image.stale ? '(已过期)' : ''}` : `图片:${shot.image?.status || 'none'}${shot.image?.error ? ' ' + shot.image.error : ''}`
+    const clip = shot.clip?.status === 'ready' ? `视频就绪(${shot.clip.mediaId})${shot.clip.stale ? '(已过期)' : ''}` : `视频:${shot.clip?.status || 'none'}${shot.clip?.error ? ' ' + shot.clip.error : ''}`
+    lines.push(`- ${shot.id}「${shot.title}」${shot.duration}s · ${image} · ${clip}`)
+  }
+  const active = project.tasks.filter(task => ['creating', 'queued', 'in_progress'].includes(task.status) || (task.status === 'completed' && !task.outputFile))
+  if (active.length) {
+    lines.push('进行中的付费任务：' + active.map(task => `${task.id}(${task.status}${Number.isFinite(task.progress) ? ' ' + task.progress + '%' : ''})`).join('；'))
+  }
+  if (project.edit?.clips?.length) {
+    lines.push('时间线：' + project.edit.clips.map(clip => `${clip.id}→${clip.mediaId}${clip.start ? '@' + clip.start + 's' : ''}${clip.duration ? ' ' + clip.duration + 's' : ''}${clip.speed !== 1 ? ' ' + clip.speed + 'x' : ''}`).join('；'))
+  }
+  if (project.edit?.audioTracks?.length) {
+    lines.push('音轨：' + project.edit.audioTracks.map(track => `${track.id}(${track.kind}, ${track.mediaId}, start ${track.start}s, vol ${track.volume})`).join('；'))
+  }
+  const latest = project.renders.find(render => render.id === project.latestRenderId)
+  if (latest) lines.push(`最近成片：${latest.outputPath}（${latest.duration}s，${latest.width}×${latest.height}）`)
+  return lines.join('\n')
+}
+
+function taskSummary(task) {
+  const lines = [`任务 ${task.id}（供应商 ID：${task.providerTaskId || '未知'}）状态：${task.status}${Number.isFinite(task.progress) ? '，进度 ' + task.progress + '%' : ''}`]
+  lines.push(`模式 ${task.mode || 'unknown'}，${task.duration}s，${task.aspectRatio || ''}，${task.resolution || ''}，估算 $${Number(task.estimatedCostUsd || 0).toFixed(2)}`)
+  if (task.deliveryStatus) lines.push(`交付状态：${task.deliveryStatus}`)
+  if (task.pollError) lines.push(`查询待重试：${task.pollError}`)
+  if (task.outputPath) lines.push(`视频文件：${task.outputPath}`)
+  if (task.downloadError) lines.push(`下载待重试：${task.downloadError}`)
+  if (task.error) lines.push(`错误：${task.error.code || ''} ${task.error.message || ''}`)
+  if (task.outcomeUnknown) lines.push('创建结果未知：请先检查供应商任务记录，不要直接重新提交。')
+  return lines.join('\n')
+}
+
+export function registerVideoTools(ctx, studio, video, ready = Promise.resolve()) {
+  const disposers = []
+
+  disposers.push(ctx.tools.register({
+    name: 'video_generate',
+    description: 'Generate a standalone video with the user-configured new-api video model (muse-video-2.0, POST /v1/videos, async). Supports text-to-video, image-to-video, reference-video-to-video, first/last-frame, video edit and extend. IMPORTANT: video generation is paid. First call this tool without confirmPaid (or with preview:true) to show the user the compiled prompt, duration, aspect ratio, resolution and estimated USD cost; only call again with confirmPaid:true after the user explicitly approves that paid request. Write the prompt like a senior VFX artist / cinematographer: shot size, lens (e.g. 35mm), camera movement, subject performance, lighting and color, physically correct particles/fluids/fire/smoke, continuity, motion blur and explicit exclusions (no subtitles/watermarks/text). Reference uploaded/local materials with @Image1, @Video1, @Audio1 in that order. For a multi-shot project with editable script, images and stitching, use video_project instead. Call video_task to wait for a created task; never recreate a task just because polling timed out.',
+    parameters: {
+      type: 'object',
+      properties: {
+        prompt: { type: 'string', description: 'Detailed cinematic VFX prompt. For reference materials, use @Image1, @Video1, @Audio1 according to the attached material order.' },
+        mode: { type: 'string', enum: ['text_to_video', 'image_to_video', 'reference', 'first_last', 'edit', 'extend'], description: 'Generation mode. Inferred from materials when omitted. edit/extend require video materials; first_last requires both first and last frames.' },
+        duration: { type: 'integer', description: 'Duration in seconds, integer 4-30. Defaults to the configured preference (6).' },
+        aspectRatio: { type: 'string', enum: ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'], description: 'Aspect ratio. Defaults to 16:9.' },
+        resolution: { type: 'string', enum: ['720p', '1080p', 'auto'], description: 'Resolution. Defaults to 1080p.' },
+        imageUrls: { type: 'array', items: { type: 'string' }, description: 'Public HTTPS/HTTP image URLs (首帧/参考图).' },
+        videoUrls: { type: 'array', items: { type: 'string' }, description: 'Public HTTPS/HTTP reference video URLs.' },
+        audioUrls: { type: 'array', items: { type: 'string' }, description: 'Public HTTPS/HTTP audio URLs.' },
+        imageAssetIds: { type: 'array', items: { type: 'string' }, description: 'Image IDs from image_assets/image_generate in this session. The plugin uploads these files via multipart (never expose internal paths).' },
+        imagePaths: { type: 'array', items: { type: 'string' }, description: 'Local image files explicitly provided by the user, to upload as multipart materials.' },
+        videoPaths: { type: 'array', items: { type: 'string' }, description: 'Local reference video files explicitly provided by the user, to upload as multipart materials.' },
+        audioPaths: { type: 'array', items: { type: 'string' }, description: 'Local reference audio files explicitly provided by the user, to upload as multipart materials.' },
+        firstFrame: { type: 'string', description: 'First-frame image URL for first_last mode.' },
+        lastFrame: { type: 'string', description: 'Last-frame image URL for first_last mode.' },
+        firstFrameAssetId: { type: 'string', description: 'First-frame image asset ID for first_last mode (cannot mix with URL frames).' },
+        lastFrameAssetId: { type: 'string', description: 'Last-frame image asset ID for first_last mode.' },
+        confirmPaid: { type: 'boolean', description: 'Set true ONLY after the user explicitly approved this paid generation with its estimated cost.' },
+        preview: { type: 'boolean', description: 'Set true to only compile the prompt and estimate cost without creating a paid task.' },
+        wait: { type: 'boolean', description: 'Wait for completion and download within this call. Default false; otherwise poll with video_task.' },
+        timeoutSeconds: { type: 'integer', description: 'Maximum wait time when wait=true (default 1800).' },
+        parentTaskId: { type: 'string', description: 'Local task record ID this request is derived from, for regeneration history. Not sent to the provider.' },
+        vfxPresets: { type: 'array', items: { type: 'string' }, description: 'Optional built-in VFX preset IDs (e.g. magic-circle, sword-aura, lightning, fire-magic, ice-magic, golden-particles). The detailed senior-VFX prompt fragment is appended automatically; short simple prompts also auto-match presets. Use video_project action="vfx_catalog" to discover IDs.' },
+        cameraPresets: { type: 'array', items: { type: 'string' }, description: 'Optional built-in camera-language preset IDs (e.g. push-in, orbit, crane, tracking, dolly-zoom, bullet-time, low-angle). Appended automatically.' },
+      },
+      required: ['prompt'],
+      additionalProperties: false,
+    },
+    output: { schema: OUTPUT_SCHEMA, render: renderText },
+    async execute(args, exec) {
+      await ready
+      const sessionId = exec.agent?.session?.id
+      if (!sessionId) return { ok: false, message: '视频工具只能在会话中调用。', details: { code: 'NO_SESSION' } }
+      try {
+        const input = { ...args, sessionId }
+        if (args.preview === true || args.confirmPaid !== true) {
+          const preview = await video.previewStandalone(input)
+          return {
+            ok: true,
+            requiresConfirmation: true,
+            preview,
+            message: [
+              `已编译视频提示词（模式 ${preview.mode}，${preview.duration} 秒，${preview.aspectRatio}，${preview.resolution}）：`,
+              preview.prompt,
+              '',
+              `费用预估：$${preview.duration} × $${preview.pricePerSecond}/秒 = $${preview.estimatedCostUsd.toFixed(2)}（按设置单价估算，实际以 new-api 账单为准）。`,
+              '尚未创建付费任务。把以上参数和费用展示给用户，取得明确同意后再调用 video_generate 并传 confirmPaid=true。',
+            ].join('\n'),
+          }
+        }
+        const result = await video.createStandaloneVideo(input)
+        const task = result.task
+        const message = result.outcomeUnknown
+          ? `${taskSummary(task)}\n创建结果未知：不要自动重试，先让用户检查供应商任务记录。`
+          : task.outputPath
+            ? `${taskSummary(task)}\n视频已下载并验证，可交付该文件路径。`
+            : task.status === 'failed'
+              ? taskSummary(task)
+              : `${taskSummary(task)}\n付费任务已创建${args.wait === true ? '' : '；请用 video_task action="wait" 等待并下载，不要重复创建任务'}。`
+        return { ok: task.status !== 'failed', message, task, outcomeUnknown: Boolean(result.outcomeUnknown), details: { taskId: task.id } }
+      } catch (error) {
+        return errorOutcome(error)
+      }
+    },
+  }))
+
+  disposers.push(ctx.tools.register({
+    name: 'video_task',
+    description: 'Inspect, wait for, or list standalone video generation tasks created by video_generate. Use this to resume polling after a timeout or host/session interruption. Never call video_generate again to continue a task; querying and downloading retry the same provider task ID. A wait timeout is NOT a generation failure.',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['list', 'status', 'wait'], description: 'list recent tasks; status query once and download if ready; wait poll until done/timeout.' },
+        taskId: { type: 'string', description: 'Local task record ID (vtask-...) returned by video_generate.' },
+        limit: { type: 'integer', description: 'For list: maximum recent tasks (1-50).' },
+        timeoutSeconds: { type: 'integer', description: 'For wait: maximum wait in seconds (5-3600, default 1800).' },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+    output: { schema: OUTPUT_SCHEMA, render: renderText },
+    async execute(args, exec) {
+      await ready
+      const sessionId = exec.agent?.session?.id || ''
+      try {
+        if (args.action === 'list') {
+          const limit = Math.min(50, Math.max(1, Number.isInteger(args.limit) ? args.limit : 20))
+          const tasks = video.listStandaloneTasks(sessionId).slice(0, limit)
+          return {
+            ok: true,
+            details: { tasks },
+            message: tasks.length
+              ? tasks.map(task => `- ${task.id} ${task.status}${Number.isFinite(task.progress) ? ' ' + task.progress + '%' : ''} · ${task.mode} · ${task.duration}s · $${Number(task.estimatedCostUsd || 0).toFixed(2)}${task.outputPath ? ' · ' + task.outputPath : ''}`).join('\n')
+              : '当前会话还没有独立视频任务。',
+          }
+        }
+        if (!args.taskId) return { ok: false, message: '请提供 taskId。', details: { code: 'INVALID_REQUEST' } }
+        if (args.action === 'wait') {
+          const waited = await video.waitForStandaloneTask(args.taskId, {
+            timeoutSeconds: args.timeoutSeconds,
+            signal: exec.signal,
+          })
+          const task = waited.task
+          const pending = ['creating', 'queued', 'in_progress'].includes(task.status) || (task.status === 'completed' && !task.outputFile)
+          return {
+            ok: !waited.timedOut && task.status === 'completed' && Boolean(task.outputFile),
+            task,
+            message: waited.timedOut
+              ? `${taskSummary(task)}\n等待超时，任务没有失败；请保留任务 ID 稍后再次查询或下载，不要重新创建任务。`
+              : task.outputPath
+                ? `${taskSummary(task)}\n视频文件已验证并保存，可交付。`
+                : taskSummary(task),
+            details: { timedOut: waited.timedOut },
+          }
+        }
+        const task = await video.getStandaloneTask(args.taskId)
+        return { ok: task.status !== 'failed' && task.status !== 'create_unknown', task, message: taskSummary(task) }
+      } catch (error) {
+        return errorOutcome(error)
+      }
+    },
+  }))
+
+  disposers.push(ctx.tools.register({
+    name: 'video_project',
+    description: [
+      'Create and drive a staged video project in a new project folder under the configured video output folder: editable script -> user approves script -> generate storyboard images -> user approves images -> estimate cost -> user approves paid clip generation (muse-video-2.0, each shot 4-30s) -> stitch/render -> final MP4 in the project final folder.',
+      'When the user gives a novel/story: call action="create" with sourceText to get a deterministic editable draft, then improve the script with your own reasoning and call action="save_script" with a structured script (style: visualStyle/colorPalette/lighting/lens/film/aspectRatio/resolution/negative/continuity; characters; scenes[].location/timeOfDay/shots[] with title, summary, duration 4-30, shotSize, cameraMovement, lens, subjectAction, performance, lighting, vfx, sound, dialogue, transition, imagePrompt, videoPrompt). Write prompts like a senior VFX artist: exact shot size/lens/camera move, performance, lighting, physically correct particles/fluids/fire/smoke, continuity and exclusions. Users usually describe effects in simple words (魔法阵/剑气/雷电/粒子/镜头高级一点): the backend already has a built-in VFX and camera-language catalog. Call action="vfx_catalog" (optional query/category) to get detailed case fragments, and put the returned vfx/camera text into the shot; even if you only write a short phrase like vfx:"魔法阵" or cameraMovement:"环绕", save_script auto-expands it to the full senior-VFX description. Include @Image1 / @Video1 references as required by the mode. Then show the script to the user; NEVER call approve_script/approve_images on your own judgement—only after the user explicitly confirms that stage.',
+      'After script approval call generate_images (wait defaults true). After the user explicitly approves the generated images call approve_images. Call preview_clips and present duration/cost to the user; only call generate_clips with confirmPaid=true after explicit approval of the paid generation. Then call wait_clips, then render. For dialogue-driven editing, call action="edit" with operations: trim {op:"trim",clipId,start,duration}, split_clip {op:"split_clip",clipId,at} where at is the clip-local OUTPUT time in seconds, speed {op:"speed",clipId,rate}, remove_clip {op:"remove_clip",clipId}, reorder_clips {op:"reorder_clips",clipIds:[...all ids in order]}, add_clip {op:"add_clip",mediaId,insertAt?}, replace_clip {op:"replace_clip",clipId,mediaId}, reset_timeline, set_transition {type:"none"|"fade",duration,color}, add_audio {mediaId,kind:"voiceover"|"bgm"|"sfx",start,volume,loop}, update_audio {trackId,...}, remove_audio {trackId}, set_subtitles {cues:[{start,end,text}] | fromScript:true | enabled:false}, set_output {resolution,aspectRatio,fps}. Rendering is local and free; edit renders by default (render:false to only change the timeline). Use action="extract_frame" to export a still frame from a clip at a clip-local time (or mediaId+source time) as a PNG; use action="timeline_assets" to generate filmstrip thumbnails and audio waveform images for the visual timeline. project.timeline always contains computed clip offsets/durations/URLs.',
+      'Voice-over: action="voiceover" calls the configured new-api /audio/speech TTS endpoint (paid, needs confirmPaid=true after user approval), or users can upload existing audio with upload_media and add it via edit/add_audio. When uploading or referring to media, always use the returned IDs (media-...), clip IDs (clip-...), track IDs (audio-...) and shot IDs (shot-...). Never invent IDs.',
+    ].join(' '),
+    parameters: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['list', 'get', 'create', 'save_script', 'compile_prompts', 'approve_script', 'generate_images', 'approve_images', 'preview_clips', 'generate_clips', 'wait_clips', 'upload_media', 'set_shot_image', 'extract_frame', 'timeline_assets', 'vfx_catalog', 'voiceover', 'edit', 'render'],
+          description: 'Project workflow action.',
+        },
+        projectId: { type: 'string', description: 'Project ID (vid-...) returned by create/list.' },
+        title: { type: 'string', description: 'Project/script title for create or save_script.' },
+        sourceText: { type: 'string', description: 'Original novel/story text for create or save_script.' },
+        script: { type: 'object', additionalProperties: true, description: 'Structured script object for save_script (style, characters, scenes[].shots[]).' },
+        aspectRatio: { type: 'string', enum: ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'], description: 'Project aspect ratio for create.' },
+        resolution: { type: 'string', enum: ['720p', '1080p', 'auto'], description: 'Project resolution for create.' },
+        shotIds: { type: 'array', items: { type: 'string' }, description: 'Optional subset of shot IDs for image/clip generation or preview.' },
+        force: { type: 'boolean', description: 'Regenerate clips/images even when a ready asset exists.' },
+        wait: { type: 'boolean', description: 'For generate_images (default true) / generate_clips (default false): wait for completion.' },
+        timeoutSeconds: { type: 'integer', description: 'Maximum wait time for wait actions (default 1800 for clips, 600 for images).' },
+        mode: { type: 'string', enum: ['text_to_video', 'image_to_video', 'first_last', 'reference', 'edit', 'extend'], description: 'Clip generation mode (default image_to_video). reference/edit/extend require referenceVideoMediaId; first_last requires lastFrameMediaId.' },
+        referenceVideoMediaId: { type: 'string', description: 'Project media ID of a video to use as @Video1 reference/edit/extend source.' },
+        referenceVideos: { type: 'object', additionalProperties: true, description: 'Optional per-shot map {shotId: mediaId} for referenceVideoMediaId.' },
+        lastFrameMediaId: { type: 'string', description: 'Project image media ID to use as @Image2 last frame for first_last mode.' },
+        lastFrames: { type: 'object', additionalProperties: true, description: 'Optional per-shot map {shotId: mediaId} for lastFrameMediaId.' },
+        confirmPaid: { type: 'boolean', description: 'Set true ONLY after the user explicitly approved the paid request (video generation or TTS).' },
+        mediaId: { type: 'string', description: 'Project media ID for set_shot_image.' },
+        clipId: { type: 'string', description: 'Timeline clip ID for extract_frame.' },
+        at: { type: 'number', description: 'For extract_frame with clipId: clip-local OUTPUT time in seconds (0-based, before speed is applied to the lookup).' },
+        time: { type: 'number', description: 'For extract_frame with mediaId: absolute source time in seconds.' },
+        label: { type: 'string', description: 'Optional label for an extracted frame.' },
+        shotId: { type: 'string', description: 'Shot ID for set_shot_image.' },
+        kind: { type: 'string', enum: ['video', 'audio', 'image'], description: 'Media kind for upload_media.' },
+        filePath: { type: 'string', description: 'Absolute local file path explicitly provided by the user for upload_media.' },
+        name: { type: 'string', description: 'Display name for upload_media.' },
+        text: { type: 'string', description: 'Voice-over text for voiceover.' },
+        voice: { type: 'string', description: 'TTS voice (default from settings, e.g. alloy).' },
+        model: { type: 'string', description: 'TTS model (default from settings, e.g. tts-1).' },
+        start: { type: 'number', description: 'Voice-over start time in seconds.' },
+        volume: { type: 'number', description: 'Audio volume multiplier 0-4.' },
+        operations: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'Timeline edit operations, see tool description.' },
+        render: { type: 'boolean', description: 'For edit: render immediately (default true). Set false to only save the edit.' },
+        approved: { type: 'boolean', description: 'For approve_script: false revokes approval; default true.' },
+        query: { type: 'string', description: 'For vfx_catalog: search text such as 魔法阵/剑气/环绕/推轨.' },
+        category: { type: 'string', enum: ['magic', 'element', 'impact', 'atmosphere', 'camera'], description: 'For vfx_catalog: optional category filter.' },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+    output: { schema: OUTPUT_SCHEMA, render: renderText },
+    async execute(args, exec) {
+      await ready
+      const sessionId = exec.agent?.session?.id
+      if (!sessionId) return { ok: false, message: '视频工具只能在会话中调用。', details: { code: 'NO_SESSION' } }
+      try {
+        const action = args.action
+        if (action === 'list') {
+          const projects = video.listProjects(sessionId)
+          return {
+            ok: true,
+            details: { projects },
+            message: projects.length
+              ? projects.map(project => `- ${project.id}「${project.title}」阶段 ${project.stage} · ${project.summary.shotCount} 镜头 · ${project.folder}`).join('\n')
+              : '当前会话还没有视频项目。用 action="create" 新建项目（每个项目会创建独立文件夹）。',
+          }
+        }
+        if (action === 'create') {
+          const project = await video.createProject({
+            sessionId,
+            title: args.title,
+            sourceText: args.sourceText,
+            aspectRatio: args.aspectRatio,
+            resolution: args.resolution,
+          })
+          return {
+            ok: true,
+            project,
+            message: `${projectSummary(project)}\n已根据原文自动拆分为可编辑草稿脚本（${project.summary.shotCount} 个镜头，预计全部生成 ${project.summary.totalDuration} 秒，约 $${project.summary.estimatedAllCostUsd.toFixed(2)}）。请把脚本摘要展示给用户，并用 save_script 提交润色后的结构化脚本；脚本未确认前不会生成图片或视频。`,
+          }
+        }
+        if (action === 'vfx_catalog') {
+          const catalog = await video.vfxCatalog({ query: args.query, category: args.category })
+          const lines = [`特效/镜头预设库：${catalog.total} 条（分类：${catalog.categories.map(c => c.name + '=' + c.id).join('、')}）`]
+          for (const preset of catalog.presets.slice(0, 30)) {
+            lines.push(`- ${preset.id}「${preset.name}」[${preset.category}] 适用说法：${preset.keywords.slice(0, 5).join('/')}。${preset.category === 'camera' ? '镜头：' + preset.camera : '特效：' + preset.vfx}${preset.camera && preset.category !== 'camera' ? '\n  建议镜头：' + preset.camera : ''}`)
+          }
+          lines.push('把选中的 vfx 详情写入镜头 vfx 字段；也可以只写简短名称如“魔法阵”“剑气”“环绕”，保存脚本时会自动展开为完整描述。')
+          return { ok: true, catalog, details: catalog, message: lines.join('\n') }
+        }
+        if (action === 'delete') return { ok: false, message: '不支持删除项目，以免误删成片。', details: { code: 'UNSUPPORTED' } }
+        if (!args.projectId) return { ok: false, message: '请提供 projectId。', details: { code: 'INVALID_REQUEST' } }
+        if (action === 'get') {
+          const project = await video.getProject(args.projectId)
+          return { ok: true, project, message: projectSummary(project) }
+        }
+        if (action === 'save_script') {
+          const project = await video.saveScript({
+            projectId: args.projectId,
+            title: args.title,
+            sourceText: args.sourceText,
+            script: args.script,
+          })
+          return {
+            ok: true,
+            project,
+            message: `${projectSummary(project)}\n脚本已保存，脚本与图片确认状态已重置。请先让用户审阅并修改脚本，明确确认后再调用 approve_script。`,
+          }
+        }
+        if (action === 'compile_prompts') {
+          const project = await video.compilePrompts({ projectId: args.projectId })
+          return { ok: true, project, message: `${projectSummary(project)}\n已按结构化字段重新编译全部图片/视频提示词（覆盖手改的 imagePrompt/videoPrompt），确认状态已重置。` }
+        }
+        if (action === 'approve_script') {
+          const project = await video.approveScript({ projectId: args.projectId, approved: args.approved !== false })
+          return { ok: true, project, message: `${projectSummary(project)}\n${args.approved === false ? '已撤销脚本确认。' : '脚本已确认。现在可调用 generate_images 生成分镜图（图片生成也可能产生费用，请先确认设置和数量）。'}` }
+        }
+        if (action === 'generate_images') {
+          await video.generateImages({ projectId: args.projectId, shotIds: args.shotIds, force: args.force === true })
+          const wait = args.wait !== false
+          if (wait) {
+            const waited = await video.waitForProjectImages({
+              projectId: args.projectId,
+              shotIds: args.shotIds,
+              timeoutSeconds: args.timeoutSeconds || 600,
+              signal: exec.signal,
+            })
+            return {
+              ok: true,
+              project: waited.project,
+              details: { timedOut: waited.timedOut },
+              message: `${projectSummary(waited.project)}\n${waited.timedOut ? '等待图片超时，请稍后 get 查看进度，不要重复提交图片任务。' : '分镜图片任务已结束；请让用户查看每张图片并明确确认后，再调用 approve_images。'}`,
+            }
+          }
+          const project = await video.getProject(args.projectId, { sync: false })
+          return { ok: true, project, message: `${projectSummary(project)}\n图片任务已提交；稍后用 get 或再次 generate_images（不会重复处理正在进行的镜头）查看。` }
+        }
+        if (action === 'approve_images') {
+          const project = await video.approveImages({ projectId: args.projectId })
+          return { ok: true, project, message: `${projectSummary(project)}\n分镜图已确认。现在可调用 preview_clips 查看逐镜头时长与预估费用。` }
+        }
+        if (action === 'preview_clips') {
+          const preview = await video.previewProjectClips({
+            projectId: args.projectId,
+            shotIds: args.shotIds,
+            mode: args.mode,
+            force: args.force === true,
+            referenceVideoMediaId: args.referenceVideoMediaId,
+            referenceVideos: args.referenceVideos,
+            lastFrameMediaId: args.lastFrameMediaId,
+            lastFrames: args.lastFrames,
+          })
+          const lines = [`将生成 ${preview.items.filter(item => item.action === 'generate').length} 个镜头，共 ${preview.totalDuration} 秒，预估 $${preview.totalEstimatedCostUsd.toFixed(2)}（按 $${preview.pricePerSecond}/秒估算；actual以 new-api 账单为准）。`]
+          for (const item of preview.items) lines.push(`- ${item.shotId}「${item.title}」${item.duration}s ${item.mode}: ${item.action} $${item.estimatedCostUsd.toFixed(2)}${item.reasons.length ? ' (' + item.reasons.join(',') + ')' : ''}`)
+          if (preview.blockers.length) lines.push('阻塞项：' + preview.blockers.join('；'))
+          lines.push('尚未创建付费任务。把以上清单与费用展示给用户，取得明确同意后再调用 generate_clips 并传 confirmPaid=true。')
+          return { ok: true, preview, message: lines.join('\n') }
+        }
+        if (action === 'generate_clips') {
+          const params = {
+            projectId: args.projectId,
+            shotIds: args.shotIds,
+            mode: args.mode,
+            force: args.force === true,
+            referenceVideoMediaId: args.referenceVideoMediaId,
+            referenceVideos: args.referenceVideos,
+            lastFrameMediaId: args.lastFrameMediaId,
+            lastFrames: args.lastFrames,
+          }
+          if (args.confirmPaid !== true) {
+            const preview = await video.previewProjectClips(params)
+            return {
+              ok: true,
+              requiresConfirmation: true,
+              preview,
+              message: `尚未创建付费任务。预计生成 ${preview.totalDuration} 秒，约 $${preview.totalEstimatedCostUsd.toFixed(2)}。请先取得用户明确同意，再用 confirmPaid=true 调用 generate_clips。\n${preview.blockers.length ? '阻塞项：' + preview.blockers.join('；') : ''}`,
+            }
+          }
+          const project = await video.generateClips({ ...params, confirmPaid: true })
+          let finalProject = project
+          if (args.wait === true) {
+            const waited = await video.waitForProjectClips({
+              projectId: args.projectId,
+              timeoutSeconds: args.timeoutSeconds || 1800,
+              signal: exec.signal,
+            })
+            finalProject = waited.project
+            return { ok: true, project: finalProject, details: { timedOut: waited.timedOut }, message: `${projectSummary(finalProject)}\n${waited.timedOut ? '等待视频超时；任务可能仍在生成，请调用 wait_clips 或 get 继续查询同一批任务，不要重新创建。' : '视频片段任务已结束。检查失败镜头后，调用 render 拼接成片。'}` }
+          }
+          return {
+            ok: true,
+            project: finalProject,
+            message: `${projectSummary(finalProject)}\n付费生成任务已创建（每个镜头只创建一次）。请调用 wait_clips 等待完成并下载，再调用 render；不要重复调用 generate_clips 创建新任务。`,
+          }
+        }
+        if (action === 'wait_clips') {
+          const waited = await video.waitForProjectClips({
+            projectId: args.projectId,
+            timeoutSeconds: args.timeoutSeconds || 1800,
+            signal: exec.signal,
+          })
+          return {
+            ok: true,
+            project: waited.project,
+            details: { timedOut: waited.timedOut },
+            message: `${projectSummary(waited.project)}\n${waited.timedOut ? '等待超时，任务未失败；请稍后再次调用 wait_clips 或 get 查询同一批任务。' : '所有进行中的视频任务已结束；成功的片段已下载到项目 clips 目录并加入时间线。'}`,
+          }
+        }
+        if (action === 'upload_media') {
+          const uploaded = await video.uploadMedia({
+            projectId: args.projectId,
+            kind: args.kind,
+            name: args.name || (args.filePath ? args.filePath.split(/[\\/]/).pop() : '素材'),
+            filePath: args.filePath,
+          })
+          return {
+            ok: true,
+            project: uploaded.project,
+            details: { media: uploaded.media },
+            message: `${projectSummary(uploaded.project)}\n已上传素材 ${uploaded.media.id}（${uploaded.media.kind}${uploaded.media.duration ? '，' + uploaded.media.duration + 's' : ''}，${uploaded.media.name}）。在后续操作中使用该 mediaId。`,
+          }
+        }
+        if (action === 'set_shot_image') {
+          const project = await video.setShotImage({ projectId: args.projectId, shotId: args.shotId, mediaId: args.mediaId })
+          return { ok: true, project, message: `${projectSummary(project)}\n已替换镜头 ${args.shotId} 的分镜图；图片确认状态已重置，请让用户确认后重新调用 approve_images。` }
+        }
+        if (action === 'extract_frame') {
+          const result = await video.extractFrame({
+            projectId: args.projectId,
+            clipId: args.clipId,
+            mediaId: args.mediaId,
+            at: args.at,
+            time: args.time,
+            label: args.label,
+          })
+          return {
+            ok: true,
+            project: result.project,
+            details: { media: result.media },
+            message: `${projectSummary(result.project)}\n已抽帧：${result.media.id}（${result.media.width}×${result.media.height}，源时间 ${result.media.sourceTime}s，文件 ${result.media.file}）。`,
+          }
+        }
+        if (action === 'timeline_assets') {
+          const result = await video.ensureTimelineAssets({ projectId: args.projectId, force: args.force === true })
+          const clipCount = result.project.timeline?.clips?.filter(clip => clip.thumbnailUrls?.length).length || 0
+          const waveCount = result.project.timeline?.clips?.filter(clip => clip.waveformUrl).length || 0
+          return {
+            ok: true,
+            project: result.project,
+            details: { warnings: result.warnings },
+            message: `${projectSummary(result.project)}\n时间线素材已准备：${clipCount} 个片段有缩略图，${waveCount} 个片段有波形。${result.warnings.length ? '\n注意：' + result.warnings.join('；') : ''}`,
+          }
+        }
+        if (action === 'voiceover') {
+          if (args.confirmPaid !== true) {
+            return {
+              ok: true,
+              requiresConfirmation: true,
+              message: '尚未生成配音。配音会调用 new-api /audio/speech 并可能产生费用。请先向用户确认文本、TTS 模型/音色（默认来自设置），取得同意后再调用 voiceover 并传 confirmPaid=true；也可上传已有音频后通过 edit/add_audio 添加。',
+            }
+          }
+          const result = await video.generateVoiceover({
+            projectId: args.projectId,
+            text: args.text,
+            voice: args.voice,
+            model: args.model,
+            start: args.start,
+            volume: args.volume,
+            confirmPaid: true,
+          })
+          return {
+            ok: true,
+            project: result.project,
+            details: { media: result.media, trackId: result.trackId },
+            message: `${projectSummary(result.project)}\n已生成配音 ${result.media.id}（${result.media.duration}s）并加入音轨 ${result.trackId}。需要更新成片时调用 render 或 edit(render:true)。`,
+          }
+        }
+        if (action === 'edit') {
+          const result = await video.editProject({
+            projectId: args.projectId,
+            operations: args.operations,
+            render: args.render !== false,
+            signal: exec.signal,
+          })
+          const lines = [`${projectSummary(result.project)}\n已应用 ${Array.isArray(args.operations) ? args.operations.length : 0} 个剪辑操作。`]
+          if (result.render) lines.push(`已重新渲染成片：${result.render.outputPath}（${result.render.duration}s，${result.render.width}×${result.render.height}）`)
+          else lines.push('已保存时间线改动但尚未渲染。')
+          return { ok: true, project: result.project, render: result.render || undefined, message: lines.join('\n') }
+        }
+        if (action === 'render') {
+          const result = await video.renderProject({ projectId: args.projectId, signal: exec.signal })
+          return {
+            ok: true,
+            project: result.project,
+            render: result.render,
+            message: `${projectSummary(result.project)}\n成片已输出：${result.render.outputPath}（${result.render.duration}s，${result.render.width}×${result.render.height}，${result.render.bytes} 字节）。`,
+          }
+        }
+        return { ok: false, message: '不支持的视频项目操作。', details: { code: 'INVALID_REQUEST' } }
+      } catch (error) {
+        return errorOutcome(error)
+      }
+    },
+  }))
+
+  return () => {
+    for (const dispose of disposers.splice(0)) {
+      try { dispose() } catch {}
+    }
+  }
+}
