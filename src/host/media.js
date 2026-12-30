@@ -175,7 +175,7 @@ function removeWorkDir(workDir, base, ownBase) {
  * MEDIA_RENDER_FAILED (ffmpeg) or MEDIA_PROBE_FAILED (ffprobe) carrying a
  * concise message and `err.stderr` (last ~6000 chars of stderr).
  */
-export function runFfmpeg(args, { signal, cwd, timeoutMs = DEFAULT_TIMEOUT_MS, tool = 'ffmpeg' } = {}) {
+export function runFfmpeg(args, { signal, cwd, timeoutMs = DEFAULT_TIMEOUT_MS, tool = 'ffmpeg', binary = false } = {}) {
   const isProbe = tool === 'ffprobe'
   const label = isProbe ? 'ffprobe' : 'ffmpeg'
   const failureCode = isProbe ? 'MEDIA_PROBE_FAILED' : 'MEDIA_RENDER_FAILED'
@@ -212,7 +212,7 @@ export function runFfmpeg(args, { signal, cwd, timeoutMs = DEFAULT_TIMEOUT_MS, t
 
     let settled = false
     let killedBy = ''
-    let stdout = ''
+    let stdout = binary ? [] : ''
     let stderr = ''
     let timer = null
 
@@ -249,10 +249,11 @@ export function runFfmpeg(args, { signal, cwd, timeoutMs = DEFAULT_TIMEOUT_MS, t
     }, timeout)
     timer.unref?.()
 
-    child.stdout?.setEncoding('utf8')
+    if (!binary) child.stdout?.setEncoding('utf8')
     child.stderr?.setEncoding('utf8')
     child.stdout?.on('data', chunk => {
-      stdout += chunk
+      if (binary) stdout.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      else stdout += chunk
     })
     child.stderr?.on('data', chunk => {
       stderr = (stderr + chunk).slice(-STDERR_TAIL)
@@ -271,7 +272,7 @@ export function runFfmpeg(args, { signal, cwd, timeoutMs = DEFAULT_TIMEOUT_MS, t
         return
       }
       if (code === 0) {
-        settle(null, stdout)
+        settle(null, binary ? Buffer.concat(stdout) : stdout)
         return
       }
       const detail = summarizeStderr(stderr)
@@ -366,6 +367,81 @@ export async function probeMedia(filePath, { signal } = {}) {
     hasVideo: Boolean(videoStream),
     hasAudio: Boolean(audioStream),
     format: format.format_name || '',
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Motion check                                                               */
+/* -------------------------------------------------------------------------- */
+
+const MOTION_SAMPLE_FPS = 4
+const MOTION_SAMPLE_SIZE = 96
+const STATIC_FRAME_DIFF_THRESHOLD = 0.0015
+const STATIC_STILL_RATIO = 0.8
+
+/**
+ * Decode a downscaled grayscale sample of the video and measure how much the
+ * picture changes between consecutive samples. A video that is really just a
+ * still image (plus an audio track) has a near-zero mean frame difference.
+ * Slow pans/zooms and real character animation stay well above the threshold
+ * (measured: still image ~0.0000, subtle Ken Burns zoom ~0.012, animation ~0.09).
+ */
+export async function analyzeVideoMotion(filePath, { signal } = {}) {
+  if (!filePath || typeof filePath !== 'string') {
+    throw new ImageError('MEDIA_PROBE_FAILED', '缺少要分析运动的视频路径')
+  }
+  const file = resolve(filePath)
+  if (!existingFile(file)) {
+    throw new ImageError('MEDIA_PROBE_FAILED', `视频文件不存在：${filePath}`)
+  }
+  const frameBytes = MOTION_SAMPLE_SIZE * MOTION_SAMPLE_SIZE
+  const raw = await runFfmpeg(
+    [
+      '-v', 'error', '-i', file, '-an',
+      '-vf', `fps=${MOTION_SAMPLE_FPS},scale=${MOTION_SAMPLE_SIZE}:${MOTION_SAMPLE_SIZE},format=gray`,
+      '-f', 'rawvideo', '-pix_fmt', 'gray', 'pipe:1',
+    ],
+    { signal, binary: true },
+  )
+  const frames = Math.floor(raw.length / frameBytes)
+  if (frames < 2) {
+    return {
+      sampledFrames: frames,
+      meanDiff: 0,
+      maxDiff: 0,
+      stillRatio: 1,
+      motionScore: 0,
+      static: false,
+      reason: 'too-short',
+    }
+  }
+  const pairs = frames - 1
+  let total = 0
+  let max = 0
+  let stillPairs = 0
+  for (let i = 1; i < frames; i++) {
+    const prev = (i - 1) * frameBytes
+    const cur = i * frameBytes
+    let sum = 0
+    for (let p = 0; p < frameBytes; p++) {
+      sum += Math.abs(raw[cur + p] - raw[prev + p])
+    }
+    const diff = sum / frameBytes / 255
+    total += diff
+    if (diff > max) max = diff
+    if (diff < STATIC_FRAME_DIFF_THRESHOLD) stillPairs++
+  }
+  const meanDiff = total / pairs
+  const stillRatio = stillPairs / pairs
+  const isStatic = meanDiff < STATIC_FRAME_DIFF_THRESHOLD && stillRatio >= STATIC_STILL_RATIO
+  return {
+    sampledFrames: frames,
+    meanDiff: Math.round(meanDiff * 100000) / 100000,
+    maxDiff: Math.round(max * 100000) / 100000,
+    stillRatio: Math.round(stillRatio * 1000) / 1000,
+    motionScore: Math.round(meanDiff * 10000) / 10000,
+    static: isStatic,
+    reason: isStatic ? 'static-image-with-audio' : '',
   }
 }
 
@@ -524,6 +600,7 @@ export async function renderSequence({
   height = 720,
   fps = 30,
   transition = { type: 'none', duration: 0.5, color: 'black' },
+  transitions = null,
   tempDir,
   signal,
   crf = 20,
@@ -540,6 +617,16 @@ export async function renderSequence({
   const FPS = normalizeFps(fps)
   const CRF = normalizeCrf(crf)
   const t = normalizeTransition(transition)
+  let boundaryTransitions = null
+  if (transitions !== null && transitions !== undefined) {
+    if (!Array.isArray(transitions)) {
+      throw new ImageError('MEDIA_RENDER_FAILED', 'transitions 必须是逐转场数组')
+    }
+    if (transitions.length !== clips.length - 1) {
+      throw new ImageError('MEDIA_RENDER_FAILED', `transitions 长度必须等于片段数-1（期望 ${clips.length - 1}，收到 ${transitions.length}）`)
+    }
+    boundaryTransitions = transitions.map(item => normalizeTransition(item))
+  }
   throwIfAborted(signal)
 
   const { base, workDir, ownBase } = createWorkDirs(tempDir, 'seq-')
@@ -584,11 +671,26 @@ export async function renderSequence({
 
       let fadeIn = 0
       let fadeOut = 0
-      if (t.type === 'fade' && clips.length > 1) {
-        const fadeDur = Math.min(t.duration, clipDur / 2)
+      let fadeInColor = t.color
+      let fadeOutColor = t.color
+      const incoming = boundaryTransitions
+        ? (i > 0 ? boundaryTransitions[i - 1] : null)
+        : (t.type === 'fade' && clips.length > 1 && i > 0 ? t : null)
+      const outgoing = boundaryTransitions
+        ? (i < clips.length - 1 ? boundaryTransitions[i] : null)
+        : (t.type === 'fade' && clips.length > 1 && i < clips.length - 1 ? t : null)
+      if (incoming?.type === 'fade') {
+        const fadeDur = Math.min(incoming.duration, clipDur / 2)
         if (fadeDur > 0.01) {
-          if (i > 0) fadeIn = fadeDur
-          if (i < clips.length - 1) fadeOut = fadeDur
+          fadeIn = fadeDur
+          fadeInColor = incoming.color
+        }
+      }
+      if (outgoing?.type === 'fade') {
+        const fadeDur = Math.min(outgoing.duration, clipDur / 2)
+        if (fadeDur > 0.01) {
+          fadeOut = fadeDur
+          fadeOutColor = outgoing.color
         }
       }
 
@@ -602,8 +704,8 @@ export async function renderSequence({
         'tpad=stop_mode=clone:stop_duration=1',
         `trim=duration=${fmtNum(clipDur, 6)}`,
       ]
-      if (fadeIn > 0) vf.push(`fade=t=in:st=0:d=${fmtNum(fadeIn, 6)}:color=${t.color}`)
-      if (fadeOut > 0) vf.push(`fade=t=out:st=${fmtNum(clipDur - fadeOut, 6)}:d=${fmtNum(fadeOut, 6)}:color=${t.color}`)
+      if (fadeIn > 0) vf.push(`fade=t=in:st=0:d=${fmtNum(fadeIn, 6)}:color=${fadeInColor}`)
+      if (fadeOut > 0) vf.push(`fade=t=out:st=${fmtNum(clipDur - fadeOut, 6)}:d=${fmtNum(fadeOut, 6)}:color=${fadeOutColor}`)
 
       let audioSource
       const af = []

@@ -4435,6 +4435,13 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         })
       }
 
+      async function handleUseScriptTransition() {
+        await run('edit', async () => {
+          setNotice('')
+          await runEdit([{ op: 'set_transition', useScript: true }], '已恢复按脚本各镜头的转场设置逐镜头渲染（尚未渲染成片）。')
+        })
+      }
+
       async function handleToggleSubtitles(checked) {
         await run('edit', async () => {
           setNotice('')
@@ -4785,7 +4792,9 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         const url = shotImageUrl(currentProject, shot)
         const ready = image.status === 'ready' && !image.stale
         const bad = image.status === 'failed' || image.status === 'cancelled' || image.status === 'unknown'
-        const refMedia = image.referenceMediaId ? mediaList.find(item => item.id === image.referenceMediaId) : null
+        const refIds = Array.isArray(image.referenceMediaIds) && image.referenceMediaIds.length
+          ? image.referenceMediaIds
+          : (image.referenceMediaId ? [image.referenceMediaId] : [])
         return h('div', { key: shot.id, className: 'phvid-shot-card' },
           h('div', { className: 'phvid-row between' },
             h('div', null,
@@ -4798,7 +4807,10 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
           image.stale ? h('div', { className: 'phvid-warn' }, '已过期：脚本/提示词已修改，请重生成该镜头后才能用于视频生成。') : null,
           image.error ? h('div', { className: 'phvid-warn error' }, '图片任务错误：' + image.error) : null,
           image.mediaId && !image.assetId ? h('div', { className: 'phimg-muted' }, '分镜图来源：上传素材 ' + image.mediaId) : null,
-          image.referenceMediaId ? h('div', { className: 'phimg-muted' }, '生成时使用的参考源：' + (refMedia ? (refMedia.name || refMedia.id) + ' · ' : '') + image.referenceMediaId) : null,
+          refIds.length ? h('div', { className: 'phimg-muted' }, '生成时使用的参考源（' + refIds.length + '）：' + refIds.map(id => {
+            const media = mediaList.find(item => item.id === id)
+            return media ? (media.name || media.id) : id
+          }).join('；')) : null,
           h('div', { className: 'phvid-row', style: { marginTop: '6px' } },
             url ? h('button', { className: 'phimg-btn phimg-btn-sm', type: 'button', onClick: () => setMediaViewer({ kind: 'image', url, title: '分镜图 · ' + shot.id + ' ' + (shot.title || '') }) }, '查看图片') : null,
             h('button', { className: 'phimg-btn phimg-btn-sm', type: 'button', onClick: () => handleRegenerateShot(shot.id), disabled: Boolean(busy) || !approvals.scriptAt }, busy === 'images' ? '处理中…' : '重生成'),
@@ -4998,6 +5010,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
                 h('div', { className: 'phimg-muted' }, task.id + (task.outputPath ? ' · 输出：' + task.outputPath : '')),
                 typeof task.progress === 'number' && task.progress > 0 ? h('div', { className: 'phvid-progress' }, h('div', { style: { width: Math.min(100, Math.max(0, task.progress)) + '%' } })) : null,
                 task.error && task.error.message ? h('div', { className: 'phvid-warn error' }, task.error.message + (task.outcomeUnknown ? '（结果未知：请先检查供应商任务记录，不要直接重复提交）' : '')) : null,
+                task.motion && task.motion.static ? h('div', { className: 'phvid-warn' }, '画面运动检测：几乎静止（疑似静态图片加声音），未作为成片使用') : null,
                 task.downloadError ? h('div', { className: 'phvid-warn error' }, '下载失败：' + task.downloadError + '。点击“刷新进度”或“等待全部完成”会重试下载。') : null,
               )),
             ),
@@ -5537,7 +5550,9 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
             ),
             h('div', { className: 'phvid-row', style: { marginTop: '6px' } },
               h('button', { className: 'phimg-btn phimg-btn-sm', type: 'button', onClick: handleApplyTransition, disabled: Boolean(busy) }, '应用转场'),
+              h('button', { className: 'phimg-btn phimg-btn-sm', type: 'button', onClick: handleUseScriptTransition, disabled: Boolean(busy) }, '按脚本转场'),
             ),
+            h('div', { className: 'phvid-footer-note' }, '未点击“应用转场”时，渲染会自动按脚本各镜头的 transition 字段（如“淡入淡出”“硬切”）逐镜头应用；点击“应用转场”会用上方全局设置覆盖全部镜头，“按脚本转场”可恢复。'),
           ),
           h('div', { className: 'phvid-block' },
             h('div', { className: 'phvid-subhead' }, '字幕'),
@@ -5632,6 +5647,9 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         summary ? h('p', { className: 'phimg-muted', style: { marginTop: '6px' } },
           '镜头 ' + (summary.shotCount || 0) + ' 个 · 分镜图就绪 ' + (summary.readyImages || 0) + ' · 视频片段就绪 ' + (summary.readyClips || 0) + ' · 总时长约 ' + formatSeconds(summary.totalDuration) + ' 秒' + (currentProject.targetDuration ? ' · 目标总时长 ' + currentProject.targetDuration + ' 秒' : '') + ' · 预估视频模型费用 $' + Number(summary.estimatedAllCostUsd || 0).toFixed(2) + '（按 $' + (summary.pricePerSecond || 0) + '/秒估算，不含图片与 TTS 费用，实际以 new-api 账单为准；插件本身不收费）'
         ) : null,
+        Array.isArray(currentProject.warnings) && currentProject.warnings.length
+          ? h('div', { className: 'phvid-warn' }, '一致性提醒：' + currentProject.warnings.join(' '))
+          : null,
         vReadonly('项目文件夹（可复制）', currentProject.folder || '', '尚未建立项目文件夹'),
         h('div', { className: 'phvid-footer-note' }, '项目全部素材与成片都保存在该文件夹的 images / clips / audio / inputs / frames / renders / final 子目录中；设置里的全局“视频输出文件夹”只是默认上级目录。'),
         vReadonly('最新成片输出路径（可复制）', latestRender && latestRender.outputPath ? latestRender.outputPath : '', '尚未渲染成片'),

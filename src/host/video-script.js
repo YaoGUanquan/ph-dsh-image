@@ -18,6 +18,113 @@ export const CAMERA_MOVES = ['缓慢推轨 dolly in', '缓慢拉远 dolly out', 
 export const ASPECT_RATIOS = ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16']
 export const RESOLUTIONS = ['720p', '1080p', 'auto']
 
+export const MOTION_GUARD_TAG = '【运动硬性要求】'
+export const MOTION_RETRY_TAG = '【动态重试·必须明显运动】'
+const MOTION_GUARD_TEXT = `${MOTION_GUARD_TAG}整段视频必须持续可见地运动，不能是一张静止图片配声音：主体要有连续的动作、姿态或表情变化；镜头、背景、光影、粒子或氛围至少有一层持续运动；即使镜头固定，主体和背景也必须运动。禁止静态图片、幻灯片、定格照片、静止画面、仅对照片做缩放平移。`
+const MOTION_RETRY_TEXT = `${MOTION_RETRY_TAG}上一次输出几乎是静止画面，本次必须让主体与镜头产生清晰、连续、幅度可辨的动作（例如转身、挥手、奔跑、表情变化、镜头推进或环绕）；不要停留在 @Image1 原图，不要生成静止图片加声音。`
+export const STYLE_LOCK_TAG = '【全局画风锁定】'
+export const CHARACTER_LOCK_TAG = '【角色一致性锁定】'
+export const SCENE_LOCK_TAG = '【场景一致性锁定】'
+
+function characterLine(character) {
+  const parts = [character.name]
+  if (character.description) parts.push(character.description)
+  if (character.wardrobe) parts.push(`服装：${character.wardrobe}`)
+  return parts.join('：')
+}
+
+/**
+ * Pick the characters that a shot actually involves. Uses structured shot fields
+ * (not the prompts, which may contain negations such as “本镜头不出现XX”) so a
+ * character reference is only attached to shots where that character appears.
+ * Falls back to all characters when no name is mentioned.
+ */
+export function charactersForShot(shot, characters = []) {
+  const list = (Array.isArray(characters) ? characters : []).filter(character => character?.name)
+  if (!list.length) return []
+  const corpus = [
+    shot?.title,
+    shot?.summary,
+    shot?.subjectAction,
+    shot?.performance,
+    shot?.dialogue,
+  ].filter(Boolean).join(' ')
+  const matched = list.filter(character => corpus.includes(character.name))
+  return (matched.length ? matched : list).slice(0, 6)
+}
+
+export function sceneForShot(script = {}, shot) {
+  const scenes = Array.isArray(script?.scenes) ? script.scenes : []
+  if (shot?.sceneId) {
+    const direct = scenes.find(scene => scene.id === shot.sceneId)
+    if (direct) return direct
+  }
+  return scenes.find(scene => (scene?.shots || []).some(item => item.id === shot?.id)) || null
+}
+
+/** Append the scene/location lock so shots in one scene stay spatially and temporally consistent. */
+export function applySceneLock(prompt, scene) {
+  const base = typeof prompt === 'string' ? prompt : String(prompt ?? '')
+  if (base.includes(SCENE_LOCK_TAG) || !scene) return base
+  const location = scene.location || scene.title || '未指定地点'
+  const timeOfDay = scene.timeOfDay || '与同场景镜头保持一致'
+  const summary = scene.summary ? `；场景概述：${String(scene.summary).replace(/[。；;\s]+$/u, '')}` : ''
+  const text = `${SCENE_LOCK_TAG}本镜头场景「${scene.title || location}」：地点 ${location}，时间 ${timeOfDay}${summary}。同一场景内所有镜头必须保持同一地点、建筑结构、家具与道具位置、时间光线、天气、配色与空间朝向；不要在同一场景内改换房间、陈设或昼夜。切换场景时只使用当前场景元素，禁止混入上一场景的布置或道具；转场按脚本的转场设置完成。`
+  return `${base}\n\n${text}`
+}
+
+/** Append the project-wide art-style lock so every shot/image shares one look. */
+export function applyStyleLock(prompt, style) {
+  const base = typeof prompt === 'string' ? prompt : String(prompt ?? '')
+  if (base.includes(STYLE_LOCK_TAG)) return base
+  const normalized = normalizeStyle(style)
+  const text = `${STYLE_LOCK_TAG}全片所有镜头必须使用同一种画风与渲染语言：${normalized.visualStyle}。线条、笔触、上色、阴影、材质表现、镜头质感与人物比例在所有镜头中保持一致；同一角色必须与角色设定/参考图保持完全相同的脸型五官、发型发色、服装配色、体型与年龄感；同一场景与道具（材质、颜色、数量、造型）保持一致。禁止镜头之间切换写实/二次元/3D/水彩/像素等画风；如镜头局部描述与全局风格冲突，以本画风锁定为准。`
+  return `${base}\n\n${text}`
+}
+
+/** Append a compact character-consistency lock for the characters in this shot. */
+export function applyCharacterLock(prompt, characters = []) {
+  const base = typeof prompt === 'string' ? prompt : String(prompt ?? '')
+  if (base.includes(CHARACTER_LOCK_TAG)) return base
+  const list = (Array.isArray(characters) ? characters : []).filter(character => character?.name)
+  if (!list.length) return base
+  const text = `${CHARACTER_LOCK_TAG}本镜头涉及角色：${list.slice(0, 6).map(characterLine).join('；')}。这些角色在所有镜头中的脸型五官、肤色、发型发色、服装配色、体型与年龄感必须完全一致，并与各自角色设定/参考图保持一致；禁止换脸、换装、改变体型或凭空增减角色。`
+  return `${base}\n\n${text}`
+}
+
+export function applyConsistencyGuards(prompt, { style, characters = [], scene = null } = {}) {
+  let result = typeof prompt === 'string' ? prompt : String(prompt ?? '')
+  if (style) result = applyStyleLock(result, style)
+  if (characters?.length) result = applyCharacterLock(result, characters)
+  if (scene) result = applySceneLock(result, scene)
+  return result
+}
+
+/** Prompt actually sent for a shot image, including style/character locks. */
+export function buildShotImagePrompt(shot, script = {}) {
+  const style = normalizeStyle(script.style)
+  const base = shot.imagePrompt || compileImagePrompt(shot, script)
+  return applyConsistencyGuards(base, {
+    style,
+    characters: charactersForShot(shot, script.characters),
+    scene: sceneForShot(script, shot),
+  })
+}
+
+/** Prompt actually sent for a shot clip, including motion/style/character locks. */
+export function buildShotVideoPrompt(shot, script = {}, options = {}) {
+  const style = normalizeStyle(script.style)
+  const mode = options.mode || 'image_to_video'
+  const base = mode === 'image_to_video' && shot.videoPrompt
+    ? shot.videoPrompt
+    : compileVideoPrompt(shot, script, options)
+  return applyMotionGuard(applyConsistencyGuards(base, {
+    style,
+    characters: charactersForShot(shot, script.characters),
+    scene: sceneForShot(script, shot),
+  }))
+}
+
 const SHOT_LIMIT = 120
 
 function text(value, max = 2000) {
@@ -73,7 +180,7 @@ function normalizeCharacter(raw) {
   }
 }
 
-export function normalizeShot(raw, { style, index = 0, seen } = {}) {
+export function normalizeShot(raw, { style, index = 0, seen, scene = null } = {}) {
   const input = raw && typeof raw === 'object' ? raw : {}
   const id = uniqueId(input.id, seen || new Set(), 'shot-')
   const title = text(input.title, 160) || `镜头 ${index + 1}`
@@ -103,8 +210,8 @@ export function normalizeShot(raw, { style, index = 0, seen } = {}) {
     imagePrompt: text(input.imagePrompt, 8000),
     videoPrompt: text(input.videoPrompt, 12000),
   }
-  if (!shot.imagePrompt) shot.imagePrompt = compileImagePrompt(shot, { style })
-  if (!shot.videoPrompt) shot.videoPrompt = compileVideoPrompt(shot, { style }, { mode: 'image_to_video' })
+  if (!shot.imagePrompt) shot.imagePrompt = compileImagePrompt(shot, { style }, { scene })
+  if (!shot.videoPrompt) shot.videoPrompt = compileVideoPrompt(shot, { style }, { mode: 'image_to_video', scene })
   return shot
 }
 
@@ -134,29 +241,29 @@ export function normalizeScript(raw, { title = '', aspectRatio, resolution } = {
     if (!rawScene || typeof rawScene !== 'object') continue
     const sceneId = uniqueId(rawScene.id, sceneIds, 'scene-')
     const rawShots = Array.isArray(rawScene.shots) ? rawScene.shots : []
-    const shots = []
-    for (const rawShot of rawShots) {
-      if (shotIndex >= SHOT_LIMIT) break
-      shots.push(normalizeShot(rawShot, { style, index: shotIndex, seen: shotIds }))
-      shotIndex++
-    }
-    scenes.push({
+    const sceneMeta = {
       id: sceneId,
       title: text(rawScene.title, 200) || `场景 ${sceneIndex + 1}`,
       summary: text(rawScene.summary, 2000),
       location: text(rawScene.location, 200),
       timeOfDay: text(rawScene.timeOfDay, 120),
+    }
+    const shots = []
+    for (const rawShot of rawShots) {
+      if (shotIndex >= SHOT_LIMIT) break
+      shots.push(normalizeShot(rawShot, { style, index: shotIndex, seen: shotIds, scene: sceneMeta }))
+      shotIndex++
+    }
+    scenes.push({
+      ...sceneMeta,
       shots,
     })
   }
   if (!scenes.some(scene => scene.shots.length)) {
+    const sceneMeta = { id: newId('scene-'), title: '场景 1', summary: '', location: '', timeOfDay: '' }
     scenes.push({
-      id: newId('scene-'),
-      title: '场景 1',
-      summary: '',
-      location: '',
-      timeOfDay: '',
-      shots: [normalizeShot({ title: '镜头 1', summary: text(input.logline, 1000) || text(title, 500) || '主角在主要场景中完成核心动作' }, { style, index: 0, seen: shotIds })],
+      ...sceneMeta,
+      shots: [normalizeShot({ title: '镜头 1', summary: text(input.logline, 1000) || text(title, 500) || '主角在主要场景中完成核心动作' }, { style, index: 0, seen: shotIds, scene: sceneMeta })],
     })
   }
   return {
@@ -194,17 +301,36 @@ export function compilePromptsForScript(script) {
 }
 
 /**
+ * Guarantee every video prompt carries an explicit motion requirement. Compiled
+ * prompts already include it; this also covers hand-edited prompts and
+ * standalone video_generate calls so the provider cannot silently fall back to
+ * a static image with an audio track. `retry:true` appends a stronger motion
+ * block used when a downloaded clip is detected as still.
+ */
+export function applyMotionGuard(prompt, { retry = false } = {}) {
+  const base = typeof prompt === 'string' ? prompt : String(prompt ?? '')
+  if (retry) {
+    if (base.includes(MOTION_RETRY_TAG)) return base
+    return `${base}\n\n${MOTION_RETRY_TEXT}`
+  }
+  if (base.includes(MOTION_GUARD_TAG) || base.includes(MOTION_RETRY_TAG)) return base
+  return `${base}\n\n${MOTION_GUARD_TEXT}`
+}
+
+/**
  * Compile a production still prompt from the structured shot. The vocabulary is
  * deliberately concrete (lens, lighting, materials, VFX simulation) so that an
  * image model receives the same brief a senior VFX artist would hand over.
  */
-export function compileImagePrompt(shot, script = {}) {
+export function compileImagePrompt(shot, script = {}, options = {}) {
   const style = normalizeStyle(script.style)
+  const scene = options.scene || sceneForShot(script, shot)
   const lines = []
   lines.push(`电影分镜关键帧，单幅画面，${style.aspectRatio} 画幅。`)
+  if (scene) lines.push(`【场景设定】场景「${scene.title || '场景'}」：地点 ${scene.location || '未指定'}；时间 ${scene.timeOfDay || '同场景保持一致'}${scene.summary ? `；概述：${String(scene.summary).replace(/[。；;\s]+$/u, '')}` : ''}。`)
   lines.push(`【镜头】${shot.shotSize || '中景'}，${shot.cameraMovement || '固定机位'}的构图起幅；${shot.lens || style.lens}。`)
   if (shot.subjectAction || shot.summary) lines.push(`【主体与动作瞬间】${shot.subjectAction || shot.summary}${shot.performance ? `；表演/情绪：${shot.performance}` : ''}。`)
-  const characters = (script.characters || []).slice(0, 6)
+  const characters = charactersForShot(shot, script.characters)
   if (characters.length) {
     lines.push('【角色设定】' + characters.map(c => `${c.name}${c.description ? '：' + c.description : ''}${c.wardrobe ? '；服装：' + c.wardrobe : ''}`).join('；') + '。')
   }
@@ -212,7 +338,7 @@ export function compileImagePrompt(shot, script = {}) {
   lines.push(`【材质与特效定格】${shot.vfx || '空气微尘、轻微体积光与真实景深层次'}；材质反射、阴影接触点、粒子尺度和运动模糊方向符合真实物理。`)
   lines.push(`【整体风格】${style.visualStyle}；${style.film}；画面干净，主体清晰，层次明确。`)
   lines.push(`【避免】${style.negative}；不要出现多格拼图、画中画、乱码文字或不存在的品牌标识。`)
-  return lines.join('\n')
+  return applyConsistencyGuards(lines.join('\n'), { style, characters, scene })
 }
 
 /**
@@ -221,6 +347,7 @@ export function compileImagePrompt(shot, script = {}) {
  */
 export function compileVideoPrompt(shot, script = {}, options = {}) {
   const style = normalizeStyle(script.style)
+  const scene = options.scene || sceneForShot(script, shot)
   const mode = options.mode || 'image_to_video'
   const duration = clampDuration(shot.duration)
   const lines = []
@@ -238,8 +365,9 @@ export function compileVideoPrompt(shot, script = {}, options = {}) {
   } else if (mode === 'text_to_video') {
     lines.push(`生成一段 ${duration} 秒的连续电影镜头，单镜头完整动作，有明确的起幅、过程与落幅。`)
   } else {
-    lines.push(`以 @Image1 作为首帧主关键帧，生成 ${duration} 秒连续镜头。保持 @Image1 中主体、服装、场景结构、构图和光线方向一致，让画面自然运动起来，不重绘主体外观。`)
+    lines.push(`以 @Image1 作为首帧主关键帧，生成 ${duration} 秒连续镜头。保持 @Image1 中主体、服装、场景结构、构图和光线方向一致，从首帧立刻开始表演动作与镜头运动，让画面真正运动起来，不重绘主体外观，不要把首帧原样静止展示。`)
   }
+  if (scene) lines.push(`【场景设定】场景「${scene.title || '场景'}」：地点 ${scene.location || '未指定'}；时间 ${scene.timeOfDay || '同场景保持一致'}${scene.summary ? `；概述：${String(scene.summary).replace(/[。；;\s]+$/u, '')}` : ''}。`)
   lines.push(`【镜头语言】${shot.shotSize || '中景'}，${shot.cameraMovement || '固定机位'}；${shot.lens || style.lens}；运动起止带轻微缓入缓出。`)
   lines.push(`【主体表演与调度】${shot.subjectAction || shot.summary || '主体完成自然连贯的动作'}${shot.performance ? `；表演节奏：${shot.performance}` : ''}。`)
   if (shot.dialogue) {
@@ -252,8 +380,8 @@ export function compileVideoPrompt(shot, script = {}, options = {}) {
   if (shot.sound) lines.push(`【声音设计】${shot.sound}。`)
   lines.push(`【电影质感】${style.visualStyle}；${style.film}。`)
   lines.push(`【连续性】${style.continuity}。避免主体漂移、服装变化、背景闪烁、跳帧、肢体穿模、物体凭空出现或消失；镜头运动平稳，透视和视差自然。`)
-  lines.push(`【输出约束】单镜头连续，不做秒切；无字幕、无水印、无 logo、无画框、无分屏、无界面元素；不要生成画面外文字。避免：${style.negative}。`)
-  return lines.join('\n')
+  lines.push(`【输出约束】单镜头连续，不做秒切；画面必须保持真实、连续的运动，拒绝静态图片、幻灯片、定格照片、有声配图；无字幕、无水印、无 logo、无画框、无分屏、无界面元素；不要生成画面外文字。避免：${style.negative}。`)
+  return applyMotionGuard(applyConsistencyGuards(lines.join('\n'), { style, characters: charactersForShot(shot, script.characters), scene }))
 }
 
 const TIME_WORDS = [
@@ -342,6 +470,13 @@ export function autoScript({ title = '', sourceText = '', aspectRatio, resolutio
   let shotIndex = 0
   paragraphs.forEach((paragraph, sceneIndex) => {
     if (shotIndex >= SHOT_LIMIT) return
+    const sceneMeta = {
+      id: `scene-${sceneIndex + 1}`,
+      title: `场景 ${sceneIndex + 1} · ${inferPlace(paragraph)}`,
+      summary: paragraph.slice(0, 260),
+      location: inferPlace(paragraph),
+      timeOfDay: inferTime(paragraph),
+    }
     const beats = splitBeats(paragraph)
     const shots = []
     for (const beat of beats) {
@@ -362,16 +497,12 @@ export function autoScript({ title = '', sourceText = '', aspectRatio, resolutio
         vfx: inferVfx(beat),
         sound: dialogue ? '对白清晰，环境底噪贴合场景，动作拟音同步' : '环境氛围声与动作拟音，音乐克制不抢叙事',
         dialogue,
-      }, { style, index: shotIndex, seen })
+      }, { style, index: shotIndex, seen, scene: sceneMeta })
       shots.push(shot)
       shotIndex++
     }
     scenes.push({
-      id: `scene-${sceneIndex + 1}`,
-      title: `场景 ${sceneIndex + 1} · ${inferPlace(paragraph)}`,
-      summary: paragraph.slice(0, 260),
-      location: inferPlace(paragraph),
-      timeOfDay: inferTime(paragraph),
+      ...sceneMeta,
       shots,
     })
   })
@@ -412,10 +543,28 @@ export function adaptScriptToTarget(inputScript, targetDuration) {
   const desiredCount = Math.max(1, Math.min(30, Math.ceil(target / 6), Math.floor(target / 4)))
   const style = normalizeStyle(script.style)
   const firstScene = script.scenes[0] || { location: '', timeOfDay: '', summary: '' }
-  let shots = listShots(script).map(row => row.shot)
+  const sceneMetaOf = sceneId => {
+    const scene = script.scenes.find(item => item.id === sceneId) || firstScene
+    return {
+      id: scene.id,
+      title: scene.title || '场景',
+      summary: scene.summary || '',
+      location: scene.location || '',
+      timeOfDay: scene.timeOfDay || '',
+    }
+  }
+  const shotScene = new Map()
+  let shots = listShots(script).map(({ shot, scene }) => {
+    shotScene.set(shot.id, scene.id)
+    return shot
+  })
   const seen = new Set(shots.map(shot => shot.id))
   let index = shots.length
-  const rebuildShot = (raw) => normalizeShot(raw, { style, index: index++, seen })
+  const rebuildShot = (raw, sceneId) => {
+    const built = normalizeShot(raw, { style, index: index++, seen, scene: sceneMetaOf(sceneId) })
+    shotScene.set(built.id, sceneId)
+    return built
+  }
 
   while (shots.length < desiredCount) {
     let longest = 0
@@ -423,6 +572,7 @@ export function adaptScriptToTarget(inputScript, targetDuration) {
       if (Array.from(shots[i].summary || '').length > Array.from(shots[longest].summary || '').length) longest = i
     }
     const source = shots[longest]
+    const sourceScene = shotScene.get(source.id) || firstScene.id
     const [firstPart, secondPart] = splitSummary(source.summary || source.subjectAction || source.title)
     source.summary = firstPart || source.summary
     source.subjectAction = firstPart || source.subjectAction
@@ -443,16 +593,23 @@ export function adaptScriptToTarget(inputScript, targetDuration) {
       sound: source.sound,
       dialogue: '',
       transition: source.transition,
-    })
+    }, sourceScene)
     shots.splice(longest + 1, 0, second)
   }
   while (shots.length > desiredCount) {
-    let pair = 0
+    let pair = -1
     let best = Infinity
     for (let i = 0; i < shots.length - 1; i++) {
+      const sameScene = shotScene.get(shots[i].id) === shotScene.get(shots[i + 1].id)
+      if (!sameScene && pair >= 0) continue
+      if (!sameScene && pair === -1) pair = i
       const length = Array.from(shots[i].summary || '').length + Array.from(shots[i + 1].summary || '').length
-      if (length < best) { best = length; pair = i }
+      if ((sameScene || pair < 0) && length < best) {
+        pair = i
+        best = length
+      }
     }
+    if (pair < 0) pair = 0
     const first = shots[pair]
     const second = shots[pair + 1]
     first.summary = `${first.summary} ${second.summary}`.trim()
@@ -460,28 +617,44 @@ export function adaptScriptToTarget(inputScript, targetDuration) {
     first.dialogue = [first.dialogue, second.dialogue].filter(Boolean).join(' / ').slice(0, 1000)
     first.imagePrompt = ''
     first.videoPrompt = ''
+    shotScene.delete(second.id)
     shots.splice(pair + 1, 1)
   }
   const base = Math.floor(target / shots.length)
   const remainder = target - base * shots.length
   shots = shots.map((shot, i) => {
+    const sceneId = shotScene.get(shot.id) || firstScene.id
     const raw = { ...shot, duration: base + (i < remainder ? 1 : 0), imagePrompt: '', videoPrompt: '' }
-    return normalizeShot(raw, { style, index: i, seen: new Set() })
+    const built = normalizeShot(raw, { style, index: i, seen: new Set(), scene: sceneMetaOf(sceneId) })
+    shotScene.set(built.id, sceneId)
+    return built
   })
-  return normalizeScript({
-    title: script.title,
-    logline: script.logline,
-    style: script.style,
-    characters: script.characters,
-    sourceText: script.sourceText,
-    scenes: [{
+  const groups = new Map()
+  for (const shot of shots) {
+    const sceneId = shotScene.get(shot.id) || firstScene.id
+    if (!groups.has(sceneId)) groups.set(sceneId, [])
+    groups.get(sceneId).push(shot)
+  }
+  const scenes = script.scenes
+    .map(scene => ({ ...scene, shots: groups.get(scene.id) || [] }))
+    .filter(scene => scene.shots.length)
+  if (!scenes.length) {
+    scenes.push({
       id: firstScene.id || 'scene-1',
       title: firstScene.title || '分镜',
       summary: firstScene.summary || script.logline,
       location: firstScene.location || '',
       timeOfDay: firstScene.timeOfDay || '',
       shots,
-    }],
+    })
+  }
+  return normalizeScript({
+    title: script.title,
+    logline: script.logline,
+    style: script.style,
+    characters: script.characters,
+    sourceText: script.sourceText,
+    scenes,
   }, { title: script.title })
 }
 

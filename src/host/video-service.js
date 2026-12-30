@@ -31,6 +31,7 @@ import {
   synthesizeSpeech,
 } from './video-provider.js'
 import {
+  analyzeVideoMotion,
   burnSubtitles,
   formatSrt,
   mixAudio,
@@ -41,10 +42,15 @@ import {
 } from './media.js'
 import { applyPresetsToPrompt, getVfxCatalog, matchCameraPresets, matchVfxPresets } from './video-vfx.js'
 import {
+  applyConsistencyGuards,
+  applyMotionGuard,
   ASPECT_RATIOS,
   adaptScriptToTarget,
   assertScriptShape,
   autoScript,
+  buildShotImagePrompt,
+  buildShotVideoPrompt,
+  charactersForShot,
   compileImagePrompt,
   compilePromptsForScript,
   compileVideoPrompt,
@@ -52,6 +58,7 @@ import {
   listShots,
   normalizeScript,
   RESOLUTIONS,
+  sceneForShot,
 } from './video-script.js'
 
 const require = createRequire(import.meta.url)
@@ -95,6 +102,7 @@ function emptyEdit() {
   return {
     clips: [],
     transition: { type: 'none', duration: 0.5, color: 'black' },
+    transitionCustomized: false,
     audioTracks: [],
     subtitles: { enabled: false, cues: [], source: 'manual' },
     render: { fps: 30, width: null, height: null, resolution: '', aspectRatio: '' },
@@ -115,6 +123,7 @@ function normalizeEdit(raw) {
   const input = raw && typeof raw === 'object' ? raw : {}
   base.clips = Array.isArray(input.clips) ? input.clips.slice(0, 300).map(normalizeTimelineClip).filter(Boolean) : []
   base.transition = normalizeTransition(input.transition)
+  base.transitionCustomized = input.transitionCustomized === true
   base.audioTracks = Array.isArray(input.audioTracks)
     ? input.audioTracks.slice(0, 30).map(normalizeAudioTrack).filter(Boolean)
     : []
@@ -315,6 +324,7 @@ function publicTask(task) {
     outputFile: task.outputFile || '',
     outputPath: task.outputPath || '',
     downloadedAt: task.downloadedAt || null,
+    motion: task.motion || null,
   }
 }
 
@@ -463,8 +473,39 @@ export class VideoStudio {
         estimatedAllCostUsd: Math.round(rows.reduce((sum, row) => sum + row.duration, 0) * runtimePrice * 100) / 100,
         pricePerSecond: runtimePrice,
       },
+      warnings: this.projectWarnings(view),
       ...extra,
     }
+  }
+
+  projectWarnings(project) {
+    const warnings = []
+    if (!project?.script) return warnings
+    const characters = Array.isArray(project.script.characters) ? project.script.characters : []
+    for (const character of characters) {
+      if (!character?.name) continue
+      if (!character.referenceMediaId && !character.referenceAssetId) {
+        warnings.push(`角色「${character.name}」尚未绑定参考图：跨镜头容易出现脸型、发型、服装或画风漂移。请先生成/上传角色设定图，并通过 add_character 绑定 referenceAssetId 或 referenceMediaId，再生成分镜图。`)
+      }
+    }
+    const style = project.script.style || {}
+    const visual = String(style.visualStyle || '')
+    const hasReal = /写实|真实摄影|照片|实拍|photoreal|realistic|live[- ]?action/i.test(visual)
+    const hasAnime = /二次元|动漫|动画|卡通|Q版|赛璐璐|anime|cartoon|3D|三维/i.test(visual)
+    if (hasReal && hasAnime) {
+      warnings.push('全局画风同时包含写实与二次元/3D描述：必须让所有镜头使用同一组角色参考图与同一画风锁定，并避免单个镜头的提示词改写画风（例如某镜写“真实摄影”、另一镜写“动画”），否则会出现镜头间画风跳变。')
+    } else {
+      const conflicts = []
+      for (const { shot } of listShots(project.script)) {
+        const prompt = String(shot.imagePrompt || '')
+        if (hasAnime && !hasReal && /写实|真实摄影|照片级|3D渲染/.test(prompt)) conflicts.push(shot.id)
+        if (hasReal && !hasAnime && /二次元|动漫|Q版|赛璐璐|卡通/.test(prompt)) conflicts.push(shot.id)
+      }
+      if (conflicts.length) {
+        warnings.push(`以下镜头的提示词与全局画风（${hasAnime ? '二次元/动画' : '写实'}）冲突：${conflicts.join('、')}；请统一画风或调用 compile_prompts 重编译提示词。`)
+      }
+    }
+    return warnings
   }
 
   buildTimelineView(project, mediaUrlById = new Map(project.media.map(media => [media.id, `/ph-image/video-file/${project.id}/${media.id}`]))) {
@@ -655,7 +696,7 @@ export class VideoStudio {
     const name = text(input.name, 120) || '主角'
     let character = requestedId
       ? project.script.characters.find(item => item.id === requestedId)
-      : project.script.characters.find(item => item.id === 'char-main' || item.name === name)
+      : project.script.characters.find(item => item.name === name)
     if (!character) {
       character = {
         id: requestedId && !project.script.characters.some(item => item.id === requestedId) ? requestedId : newId('char-'),
@@ -685,7 +726,12 @@ export class VideoStudio {
       character.referenceStudioAssetId = null
     }
     if (!character.referenceMediaId) {
-      const refMedia = project.media.find(media => media.role === 'character' && media.kind === 'image')
+      const usedRefs = new Set(
+        project.script.characters
+          .filter(item => item !== character && item.referenceMediaId)
+          .map(item => item.referenceMediaId),
+      )
+      const refMedia = project.media.find(media => media.role === 'character' && media.kind === 'image' && !usedRefs.has(media.id))
       if (refMedia) character.referenceMediaId = refMedia.id
     }
     return character
@@ -696,8 +742,8 @@ export class VideoStudio {
       const character = await this.attachCharacter(project, input)
       compilePromptsForScript(project.script)
       for (const { shot } of listShots(project.script)) {
-        if (shot.image.prompt && shot.image.prompt !== shot.imagePrompt) shot.image.stale = true
-        if (shot.clip.prompt && shot.clip.prompt !== shot.videoPrompt) shot.clip.stale = true
+        if (shot.image.prompt && shot.image.prompt !== buildShotImagePrompt(shot, project.script)) shot.image.stale = true
+        if (shot.clip.prompt && shot.clip.prompt !== buildShotVideoPrompt(shot, project.script, { mode: shot.clip.mode || 'image_to_video' })) shot.clip.stale = true
       }
       this.clearApprovals(project)
       await this.persist(project)
@@ -870,8 +916,8 @@ export class VideoStudio {
       const state = oldShots.get(shot.id) || emptyShotState()
       shot.image = { ...emptyShotState().image, ...state.image }
       shot.clip = { ...emptyShotState().clip, ...state.clip }
-      if (shot.image.prompt && shot.image.prompt !== shot.imagePrompt) shot.image.stale = true
-      if (shot.clip.prompt && shot.clip.prompt !== shot.videoPrompt) shot.clip.stale = true
+      if (shot.image.prompt && shot.image.prompt !== buildShotImagePrompt(shot, rawScript)) shot.image.stale = true
+      if (shot.clip.prompt && shot.clip.prompt !== buildShotVideoPrompt(shot, rawScript, { mode: shot.clip.mode || 'image_to_video' })) shot.clip.stale = true
     }
     return rawScript
   }
@@ -961,8 +1007,8 @@ export class VideoStudio {
     return await this.withProject(input.projectId, async project => {
       compilePromptsForScript(project.script)
       for (const { shot } of listShots(project.script)) {
-        if (shot.image.prompt && shot.image.prompt !== shot.imagePrompt) shot.image.stale = true
-        if (shot.clip.prompt && shot.clip.prompt !== shot.videoPrompt) shot.clip.stale = true
+        if (shot.image.prompt && shot.image.prompt !== buildShotImagePrompt(shot, project.script)) shot.image.stale = true
+        if (shot.clip.prompt && shot.clip.prompt !== buildShotVideoPrompt(shot, project.script, { mode: shot.clip.mode || 'image_to_video' })) shot.clip.stale = true
       }
       this.clearApprovals(project)
       project.script.approvedAt = null
@@ -1003,28 +1049,28 @@ export class VideoStudio {
       const selected = this.selectedShots(project, input.shotIds)
       await this.studio.requireReady()
       const style = project.script.style
-      const requestedReference = text(input.referenceMediaId, 120)
-        || project.script.characters.find(character => character.referenceMediaId)?.referenceMediaId
-        || null
-      let referenceMedia = null
-      let referenceStudioAssetId = null
-      if (requestedReference && input.useReference !== false) {
-        referenceMedia = this.requireMedia(project, requestedReference)
-        if (referenceMedia.kind !== 'image') fail('INVALID_MEDIA', '分镜参考图必须是图片素材')
-        referenceStudioAssetId = await this.ensureReferenceStudioAsset(project, referenceMedia)
+      const explicitReferenceId = text(input.referenceMediaId, 120)
+      if (explicitReferenceId) {
+        const explicitMedia = this.requireMedia(project, explicitReferenceId)
+        if (explicitMedia.kind !== 'image') fail('INVALID_MEDIA', '分镜参考图必须是图片素材')
       }
-      const referenceName = project.script.characters.find(character => character.referenceMediaId === referenceMedia?.id)?.name || ''
+      const useReference = input.useReference !== false
       let requested = 0
       for (const { shot } of selected) {
         if (shot.image.status === 'queued' || shot.image.status === 'running') continue
         if (!input.force && shot.image.status === 'ready' && !shot.image.stale) continue
         if (!shot.imagePrompt) shot.imagePrompt = compileImagePrompt(shot, project.script)
+        const guardedPrompt = buildShotImagePrompt(shot, project.script)
+        const refs = useReference ? this.referenceInputsForShot(project, shot, explicitReferenceId) : []
+        let referenceStudioAssetId = ''
+        if (refs.length) referenceStudioAssetId = await this.ensureCompositeReferenceStudioAsset(project, refs)
+        const referenceLabels = refs.map((ref, index) => `${index + 1}. ${ref.label}`)
         let job
         if (referenceStudioAssetId) {
           job = await this.studio.startEdit({
             sessionId: project.sessionId,
             assetId: referenceStudioAssetId,
-            instruction: composeReferenceImageInstruction(shot.imagePrompt, referenceName),
+            instruction: composeReferenceImageInstruction(guardedPrompt, { labels: referenceLabels }),
             useAnnotations: false,
             n: 1,
             size: imageSizeForAspect(style.aspectRatio),
@@ -1034,7 +1080,7 @@ export class VideoStudio {
         } else {
           job = await this.studio.startGeneration({
             sessionId: project.sessionId,
-            prompt: shot.imagePrompt,
+            prompt: guardedPrompt,
             n: 1,
             size: imageSizeForAspect(style.aspectRatio),
             requestId: `video-image-${project.id}-${shot.id}-${newId('r')}`,
@@ -1044,11 +1090,12 @@ export class VideoStudio {
         shot.image = {
           status: job.status === 'succeeded' ? 'queued' : job.status === 'queued' || job.status === 'running' ? job.status : 'queued',
           assetId: null,
-          referenceMediaId: referenceMedia?.id || null,
+          referenceMediaId: refs[0]?.media.id || null,
+          referenceMediaIds: refs.map(ref => ref.media.id),
           referenceStudioAssetId: referenceStudioAssetId || null,
           jobId: job.id,
           file: '',
-          prompt: shot.imagePrompt,
+          prompt: guardedPrompt,
           error: '',
           generatedAt: null,
           stale: false,
@@ -1082,6 +1129,72 @@ export class VideoStudio {
       name: media.name || 'reference',
     })
     if (!project.referenceAssets) project.referenceAssets = {}
+    project.referenceAssets[cacheKey] = asset.id
+    return asset.id
+  }
+
+  referenceInputsForShot(project, shot, explicitReferenceId = '') {
+    const refs = []
+    const push = (mediaId, label) => {
+      const id = text(mediaId, 120)
+      if (!id) return
+      const media = project.media.find(item => item.id === id)
+      if (!media || media.kind !== 'image') return
+      if (refs.some(ref => ref.media.id === media.id)) return
+      const file = this.resolveProjectFile(project, media.file)
+      if (!existsSync(file)) return
+      refs.push({ media, label })
+    }
+    const characters = charactersForShot(shot, project.script.characters)
+    for (const character of characters) {
+      if (character.referenceMediaId) push(character.referenceMediaId, `角色设定：${character.name}`)
+    }
+    if (explicitReferenceId) {
+      const media = this.requireMedia(project, explicitReferenceId)
+      if (media.kind !== 'image') fail('INVALID_MEDIA', '分镜参考图必须是图片素材')
+      const asCharacter = project.script.characters.find(character => character.referenceMediaId === media.id)
+      push(media.id, asCharacter ? `角色设定：${asCharacter.name}` : `参考素材：${media.name || media.id}`)
+    }
+    return refs
+  }
+
+  /**
+   * OpenAI-compatible image edits accepts one source image. When a shot needs
+   * several references (multiple characters and/or a product photo), compose
+   * them side by side into one reference sheet and tell the model the panel
+   * order in the instruction instead of silently dropping references.
+   */
+  async ensureCompositeReferenceStudioAsset(project, refs) {
+    if (!Array.isArray(refs) || refs.length === 0) return ''
+    if (refs.length === 1) return await this.ensureReferenceStudioAsset(project, refs[0].media)
+    const cacheKey = `sheet:${refs.map(ref => ref.media.id).join(',')}`
+    if (!project.referenceAssets) project.referenceAssets = {}
+    const cachedId = project.referenceAssets[cacheKey]
+    if (cachedId) {
+      const cached = this.studio.getAsset(cachedId)
+      if (cached && cached.sessionId === project.sessionId && existsSync(this.studio.assetPath(cached))) return cachedId
+    }
+    const size = 512
+    const args = ['-hide_banner', '-loglevel', 'error', '-y']
+    const filters = []
+    refs.forEach((ref, index) => {
+      const file = this.resolveProjectFile(project, ref.media.file)
+      if (!existsSync(file)) fail('MEDIA_NOT_FOUND', `找不到参考素材文件：${ref.media.file}`, 404)
+      args.push('-i', file)
+      filters.push(`[${index}:v]scale=${size}:${size}:force_original_aspect_ratio=decrease,pad=${size}:${size}:(ow-iw)/2:(oh-ih)/2:color=white,setsar=1,format=rgb24[v${index}]`)
+    })
+    filters.push(`${refs.map((_, index) => `[v${index}]`).join('')}hstack=inputs=${refs.length}[out]`)
+    const rel = `images/references/refsheet-${newId('ref-')}.png`
+    const dest = this.resolveProjectFile(project, rel)
+    await fs.mkdir(dirname(dest), { recursive: true })
+    args.push('-filter_complex', filters.join(';'), '-map', '[out]', '-frames:v', '1', dest)
+    await runFfmpeg(args)
+    const buffer = await fs.readFile(dest)
+    const asset = await this.studio.importReferenceImage({
+      sessionId: project.sessionId,
+      buffer,
+      name: 'reference-sheet.png',
+    })
     project.referenceAssets[cacheKey] = asset.id
     return asset.id
   }
@@ -1332,7 +1445,7 @@ export class VideoStudio {
       totalDuration,
       totalEstimatedCostUsd: totalDuration > 0 ? estimateVideoCost(totalDuration, price).usd : 0,
       blockers,
-      note: `按 ${price} 美元/秒估算，实际以 new-api 账单为准；确认后才会创建付费任务。创建失败不会自动重试。`,
+      note: `按 ${price} 美元/秒估算，实际以 new-api 账单为准；确认后才会创建付费任务。所有镜头默认强制要求持续运动，成片下载后会检测画面是否几乎静止，静止会自动用强化动作提示重试（受 autoRetries 限制）。`,
     }
   }
 
@@ -1360,9 +1473,11 @@ export class VideoStudio {
         const files = await this.buildProjectClipMaterials(project, shot, { mode, input })
         this.validateStandaloneMaterialLimits(files, [], [], [])
         const hasReferenceVideo = ['reference', 'edit', 'extend'].includes(mode)
-        const prompt = mode === 'image_to_video' && shot.videoPrompt
-          ? shot.videoPrompt
-          : compileVideoPrompt(shot, project.script, { mode, hasReferenceVideo, imageCount: files.some(file => file.field === 'images') ? 1 : 0 })
+        const prompt = buildShotVideoPrompt(shot, project.script, {
+          mode,
+          hasReferenceVideo,
+          imageCount: files.some(file => file.field === 'images') ? 1 : 0,
+        })
         const payloadInput = {
           model: runtime.model,
           prompt,
@@ -1402,6 +1517,7 @@ export class VideoStudio {
           outputFile: '',
           outputPath: '',
           downloadedAt: null,
+          motion: null,
         }
         project.tasks.push(record)
         shot.clip = {
@@ -1496,6 +1612,36 @@ export class VideoStudio {
     const info = await probeMedia(dest)
     const stat = await fs.stat(dest)
     if (stat.size === 0) throw new ImageError('VIDEO_FILE_EMPTY', '下载的视频文件为空')
+    let motion = null
+    try {
+      motion = await analyzeVideoMotion(dest)
+    } catch (error) {
+      motion = {
+        static: false,
+        reason: 'analysis-failed',
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+    if (motion?.static) {
+      task.motion = motion
+      task.staticOutputFile = rel
+      task.outputFile = ''
+      task.outputPath = dest
+      task.downloadedAt = now()
+      task.downloadError = ''
+      task.updatedAt = now()
+      task.status = 'failed'
+      task.error = {
+        code: 'video_static_output',
+        message: '生成结果检测为静态画面（几乎只有一张图加声音），未作为成片使用',
+      }
+      if (shot?.clip?.taskRecordId === task.id) {
+        shot.clip.status = 'failed'
+        shot.clip.error = task.error.message
+      }
+      await this.maybeAutoRetryTask(project, task, shot, runtime, { motionRetry: true })
+      return null
+    }
     const media = {
       id: newId('media-'),
       kind: 'video',
@@ -1509,6 +1655,7 @@ export class VideoStudio {
       height: info.height,
       fps: info.fps,
       hasAudio: info.hasAudio,
+      motion,
       createdAt: now(),
       sourceTaskId: task.id,
     }
@@ -1521,6 +1668,7 @@ export class VideoStudio {
     task.updatedAt = now()
     task.status = 'completed'
     task.progress = 100
+    task.motion = motion
     if (shot) {
       shot.clip = {
         status: 'ready',
@@ -1582,7 +1730,7 @@ export class VideoStudio {
     }
   }
 
-  async maybeAutoRetryTask(project, failedTask, shot, runtime) {
+  async maybeAutoRetryTask(project, failedTask, shot, runtime, options = {}) {
     if (!shot || shot.clip?.taskRecordId !== failedTask.id || shot.clip?.stale) return false
     const maxAttempts = Number.isInteger(failedTask.maxAttempts) ? failedTask.maxAttempts : 1 + DEFAULT_AUTO_RETRIES
     const attempt = Number.isInteger(failedTask.attempt) ? failedTask.attempt : 1
@@ -1599,6 +1747,7 @@ export class VideoStudio {
       return false
     }
     const mode = failedTask.mode || 'image_to_video'
+    const motionRetry = options.motionRetry === true || errorCode === 'video_static_output'
     let files
     let payload
     try {
@@ -1608,7 +1757,15 @@ export class VideoStudio {
       }
       files = await this.buildProjectClipMaterials(project, shot, { mode, input: retryInput })
       this.validateStandaloneMaterialLimits(files, [], [], [])
-      const prompt = failedTask.prompt || shot.videoPrompt
+      const basePrompt = failedTask.prompt || shot.videoPrompt || ''
+      const prompt = applyMotionGuard(
+        applyConsistencyGuards(basePrompt, {
+          style: project.script.style,
+          characters: charactersForShot(shot, project.script.characters),
+          scene: sceneForShot(project.script, shot),
+        }),
+        { retry: motionRetry },
+      )
       const payloadInput = {
         model: runtime.model || failedTask.model || this.settings().videoModel,
         prompt,
@@ -1651,6 +1808,8 @@ export class VideoStudio {
       outputFile: '',
       outputPath: '',
       downloadedAt: null,
+      motion: null,
+      staticOutputFile: '',
       lastPolledAtMs: 0,
       lastDownloadAttemptAtMs: 0,
     }
@@ -2334,11 +2493,17 @@ export class VideoStudio {
         const index = project.edit.clips.findIndex(item => item.id === clip.id)
         project.edit.clips.splice(index + 1, 0, second)
       } else if (kind === 'set_transition') {
-        project.edit.transition = normalizeTransition({
-          type: op.type,
-          duration: op.duration ?? project.edit.transition.duration,
-          color: op.color ?? project.edit.transition.color,
-        })
+        if (op.useScript === true) {
+          project.edit.transition = { type: 'none', duration: 0.5, color: 'black' }
+          project.edit.transitionCustomized = false
+        } else {
+          project.edit.transition = normalizeTransition({
+            type: op.type,
+            duration: op.duration ?? project.edit.transition.duration,
+            color: op.color ?? project.edit.transition.color,
+          })
+          project.edit.transitionCustomized = true
+        }
       } else if (kind === 'add_audio') {
         const media = mediaOf(op.mediaId)
         if (media.kind !== 'audio' && !media.hasAudio) fail('INVALID_MEDIA', `${prefix}：只能添加包含音频的素材`)
@@ -2437,6 +2602,7 @@ export class VideoStudio {
       const sourceDuration = clip.duration === null || clip.duration === undefined ? available : clip.duration
       const outDuration = Math.max(0.2, sourceDuration / speed)
       clipPlan.push({
+        shotId: clip.shotId || null,
         path: mediaPath,
         start,
         duration: sourceDuration,
@@ -2453,6 +2619,18 @@ export class VideoStudio {
       height: evenDimension(project.edit.render.height || computedDims.height),
     }
     const fps = Math.round(num(overrides.fps, project.edit.render.fps || 30, 12, 60))
+    const transitions = []
+    if (clipPlan.length > 1) {
+      const shotsById = new Map(listShots(project.script).map(({ shot }) => [shot.id, shot]))
+      for (let index = 0; index < clipPlan.length - 1; index++) {
+        if (project.edit.transitionCustomized) {
+          transitions.push({ ...project.edit.transition })
+        } else {
+          const shot = clipPlan[index].shotId ? shotsById.get(clipPlan[index].shotId) : null
+          transitions.push(parseShotTransition(shot?.transition))
+        }
+      }
+    }
     const audioTracks = project.edit.audioTracks.map(track => {
       const media = project.media.find(item => item.id === track.mediaId)
       if (!media) fail('MEDIA_NOT_FOUND', `音轨 ${track.title || track.id} 引用的素材不存在`)
@@ -2495,6 +2673,7 @@ export class VideoStudio {
       height: dims.height,
       fps,
       transition: { ...project.edit.transition },
+      transitions,
       editRevision: project.edit.revision,
       folder: project.folder,
       mediaRecords: new Map(project.media.map(media => [media.id, media])),
@@ -2523,6 +2702,7 @@ export class VideoStudio {
         height: plan.height,
         fps: plan.fps,
         transition: plan.transition,
+        transitions: plan.transitions,
         tempDir: join(tempDir, 'sequence'),
         signal: input.signal,
       })
@@ -2600,6 +2780,7 @@ export class VideoStudio {
           audioTrackCount: snapshot.plan.audioTracks.length,
           subtitleCueCount: snapshot.plan.cues.length,
           transition: snapshot.plan.transition,
+          transitions: snapshot.plan.transitions,
           clips: snapshot.plan.timeline.map(item => ({
             clipId: item.clip.id,
             mediaId: item.media.id,
@@ -2758,7 +2939,7 @@ export class VideoStudio {
     else if (totalImages) references.push(`@Image1 至 @Image${totalImages} 为参考图片，其中 @Image1 为主关键帧/主体参考`)
     if (totalVideos) references.push(`@Video1 至 @Video${totalVideos} 为参考视频${mode === 'edit' || mode === 'extend' ? '，' + (mode === 'edit' ? '按要求定向编辑 @Video1' : '延续 @Video1 的尾帧继续拍摄') : '，参考其镜头运动、节奏与氛围'}`)
     if (totalAudios) references.push(`@Audio1 至 @Audio${totalAudios} 为音频参考，按节奏和氛围组织画面`)
-    const prompt = references.length ? `${promptBase}\n\n素材对应：${references.join('；')}。` : promptBase
+    const prompt = applyMotionGuard(references.length ? `${promptBase}\n\n素材对应：${references.join('；')}。` : promptBase)
     return { mode, prompt, files, payloadImages, payloadVideos, payloadAudios, totalImages, totalVideos, totalAudios, appliedPresets: presetResult.appliedPresets }
   }
 
@@ -2813,7 +2994,7 @@ export class VideoStudio {
       estimatedCostUsd: cost.usd,
       pricePerSecond: cost.pricePerSecond,
       appliedPresets: materials.appliedPresets,
-      note: '实际费用以 new-api 账单为准；只有 confirmPaid=true 才会创建付费任务，创建结果未知时不会自动重试。',
+      note: '实际费用以 new-api 账单为准；只有 confirmPaid=true 才会创建付费任务，创建结果未知时不会自动重试。提示词会自动追加持续运动要求；下载后若检测为静态图片加声音会标记失败。',
     }
   }
 
@@ -2937,6 +3118,31 @@ export class VideoStudio {
     const info = await probeMedia(dest)
     const stat = await fs.stat(dest)
     if (!stat.size) throw new ImageError('VIDEO_FILE_EMPTY', '下载的视频文件为空')
+    let motion = null
+    try {
+      motion = await analyzeVideoMotion(dest)
+    } catch (error) {
+      motion = {
+        static: false,
+        reason: 'analysis-failed',
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+    record.motion = motion
+    if (motion?.static) {
+      record.staticOutputFile = basename(dest)
+      record.outputPath = dest
+      record.outputFile = ''
+      record.downloadedAt = now()
+      record.downloadError = ''
+      record.updatedAt = now()
+      record.status = 'failed'
+      record.error = {
+        code: 'video_static_output',
+        message: '生成结果检测为静态画面（几乎只有一张图加声音）；请使用更明确的动作描述重试',
+      }
+      return record
+    }
     record.outputFile = basename(dest)
     record.outputPath = dest
     record.downloadedAt = now()
@@ -2953,6 +3159,7 @@ export class VideoStudio {
     this.applyMediaToolSettings()
     const record = this.getStandaloneRecord(taskId)
     if (record.status === 'completed' && record.outputFile) return publicTask(record)
+    if (record.motion?.static && record.staticOutputFile) return publicTask(record)
     let runtime = null
     let runtimeError = ''
     try {
@@ -3095,12 +3302,28 @@ function evenDimension(value) {
   return n % 2 === 0 ? n : n - 1
 }
 
-function composeReferenceImageInstruction(prompt, characterName = '') {
-  const who = characterName ? `参考图中的角色「${characterName}」` : '参考图中的主体角色'
-  return [
-    `以参考图作为角色与视觉设定依据：保持${who}的身份、脸型、发型、服装、配色与关键特征一致，不要改变角色外观或替换人物。`,
-    '请根据下面的镜头描述重新构图，生成一张完整的电影分镜关键帧；不要保留参考图里的拼图、多视角设定页、白底或文字说明版式。',
-    '',
-    prompt,
-  ].join('\n')
+function parseShotTransition(value) {
+  const raw = String(value ?? '').trim().toLowerCase()
+  if (!raw) return { type: 'none', duration: 0, color: 'black' }
+  if (/(淡入淡出|叠化|溶解|交叉|fade|dissolve|cross)/.test(raw)) {
+    const match = /(\d+(?:\.\d+)?)\s*(?:s|秒)/.exec(raw)
+    const duration = match ? Math.min(2, Math.max(0.1, Number(match[1]))) : 0.5
+    return { type: 'fade', duration, color: /白|white/.test(raw) ? 'white' : 'black' }
+  }
+  return { type: 'none', duration: 0, color: 'black' }
+}
+
+function composeReferenceImageInstruction(prompt, { labels = [] } = {}) {
+  const lines = []
+  if (labels.length > 1) {
+    lines.push(`参考图由 ${labels.length} 张设定图从左到右并排拼接而成：${labels.join('；')}。请仅提取每张图对应的角色外观、商品特征与画风作为设定依据，不要保留拼图排版、分隔线、白底或文字说明。`)
+  } else if (labels.length === 1) {
+    lines.push(`参考图用途：${labels[0]}。请把它作为角色外观、商品特征与画风设定依据，不要保留设定页排版、白底或文字说明。`)
+  } else {
+    lines.push('以参考图作为角色与视觉设定依据：保持参考图中主体的身份、脸型、发型、服装、配色与关键特征一致，不要改变角色外观或替换人物。')
+  }
+  lines.push('请根据下面的镜头描述重新构图，生成一张完整的电影分镜关键帧；同一项目所有镜头必须沿用同一画风，并与各自角色参考图保持一致，不要换脸、换装或切换写实/二次元/3D画风。')
+  lines.push('')
+  lines.push(prompt)
+  return lines.join('\n')
 }
