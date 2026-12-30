@@ -4,12 +4,14 @@ Connect a new-api deployment that exposes the OpenAI-compatible Images API, then
 
 ## Setup
 
-Open **Settings → Image** and fill in:
+Open **Settings → Image & Video** and fill in:
 
 - the service base URL, including its version prefix (for example `https://example.test/v1`);
 - the API key, stored in DSH credentials and never returned to the browser;
 - the generation model and the edit model (type an ID, or choose one from the dropdown after models are read);
 - the output folder where successful results are copied (use **Choose folder** or type a path).
+
+The same page also configures video generation: video service URL (blank reuses the image service; root URLs and `/v1` URLs are both accepted), a separate video API key, the video model (`muse-video-2.0` by default), video output folder, default duration/aspect/resolution, estimated price per second, optional TTS model/voice, and optional FFmpeg/FFprobe paths. Keys stay in DSH credentials and are never returned to the browser. FFmpeg/FFprobe binaries ship through the plugin's cross-platform npm dependencies; environment variables `PH_FFMPEG_PATH`/`PH_FFPROBE_PATH` and the settings path fields override them.
 
 Use **Test connection** to read the service's model list. The list is also loaded automatically when settings open and a saved connection exists. A listed model is not proof that it supports image edits; that is determined when an edit is requested.
 
@@ -39,6 +41,27 @@ Annotations are saved by the browser together with a mask PNG. Only when the che
 The plugin keeps an internal copy of every result and exports a non-overwriting copy to your output folder. If exporting fails, the image remains available in the canvas and history, and the warning is shown.
 
 Image requests are not retried automatically. A timeout, network interruption, or cancellation can happen after the provider has already accepted and billed the request, so check the provider's records before submitting the same request again.
+
+## Video production and editing
+
+Video generation is asynchronous and paid. Open **Video workbench** from the composer toolbar or right sidebar. Every new project creates its own folder under the configured video output folder. The project goes through explicit gates:
+
+1. a novel/story becomes an editable structured script (or the chat agent writes/refines one with `video_project`); saving the script resets downstream approvals and marks existing assets stale;
+2. the user explicitly confirms the script (`approve_script`, never automatic);
+3. storyboard images are generated per shot and the user explicitly confirms them (`approve_images`);
+4. a cost preview is shown; only after explicit user approval does `generate_clips` with `confirmPaid:true` create one paid task per shot;
+5. clips finish asynchronously, are downloaded to the project `clips/` folder and assembled on the timeline;
+6. rendering with bundled FFmpeg outputs a new MP4 to the project `final/` folder.
+
+Supported generation modes are text-to-video, image-to-video, first/last-frame (`@Image1` first, `@Image2` last), reference-video-to-video, video edit (`video_mode:"edit"`) and extend (`video_mode:"extend"`). Prompts are compiled with concrete cinematography and VFX language (shot size, lens, camera movement, performance, lighting, physically correct particles/fluids/fire/smoke, continuity, exclusions).
+
+A built-in catalog of 30+ VFX and camera-language cases (magic circle, sword aura, lightning, fire/ice/water, particles, explosions, dolly/orbit/bullet time, etc.) lets users keep describing effects in simple words: short `vfx`/`cameraMovement` values are expanded automatically on script save, novel drafts infer matching cases from keywords, and the workbench panel plus `video_project action="vfx_catalog"` / `video_generate vfxPresets` expose the detailed fragments explicitly. Custom descriptions longer than 30 characters are preserved unchanged.
+
+The project timeline supports trimming, speed changes, deletion, reordering, inserting/replacing clips, hard-cut or fade-through-color transitions, audio tracks (voice-over/BGM/SFX with start time, volume, loop and fades), script-dialogue subtitle burn-in, and output resolution/aspect/fps. TTS voice-over uses the configured new-api OpenAI-compatible `/v1/audio/speech` endpoint and also requires `confirmPaid:true`; uploaded MP3/WAV/M4A audio is supported as a fallback. FFmpeg 4.x bundled here does not support cross-dissolve/xfade, so only hard cuts and fade-through-black/white are implemented.
+
+The workbench also provides a lightweight visual timeline and frame tools: filmstrip thumbnails, audio waveforms, click/drag playhead, frame stepping, split at playhead, drag trim handles, PNG frame extraction (`video.project.extractFrame`) and a single-clip preview player. Browser preview shows the active clip's picture and original audio; transitions, mixed external/TTS audio and burned subtitles are produced by FFmpeg on render. A full FreeCut/OpenCut-style WebGPU compositor is not embedded.
+
+Video task creation is never automatically retried: each request record is persisted before submission and the provider task ID immediately after success. Polling failures preserve the task ID and retry the same task; download failures retry the same task; only an explicit provider `failed` status stops polling. If the host stops before a task ID is returned, the record becomes `create_unknown` and is not resubmitted. See [VIDEO.md](VIDEO.md) for the full workflow, operations, material limits, cost formula and limitations.
 
 ## Updates and compatibility
 
