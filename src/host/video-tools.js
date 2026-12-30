@@ -210,8 +210,8 @@ export function registerVideoTools(ctx, studio, video, ready = Promise.resolve()
     name: 'video_project',
     description: [
       'Create and drive a staged video project in a new project folder under the configured video output folder: editable script -> user approves script -> generate storyboard images -> user approves images -> estimate cost -> user approves paid clip generation (muse-video-2.0, each shot 4-30s) -> stitch/render -> final MP4 in the project final folder.',
-      'When the user gives a novel/story: call action="create" with sourceText to get a deterministic editable draft, then improve the script with your own reasoning and call action="save_script" with a structured script (style: visualStyle/colorPalette/lighting/lens/film/aspectRatio/resolution/negative/continuity; characters; scenes[].location/timeOfDay/shots[] with title, summary, duration 4-30, shotSize, cameraMovement, lens, subjectAction, performance, lighting, vfx, sound, dialogue, transition, imagePrompt, videoPrompt). Write prompts like a senior VFX artist: exact shot size/lens/camera move, performance, lighting, physically correct particles/fluids/fire/smoke, continuity and exclusions. Users usually describe effects in simple words (魔法阵/剑气/雷电/粒子/镜头高级一点): the backend already has a built-in VFX and camera-language catalog. Call action="vfx_catalog" (optional query/category) to get detailed case fragments, and put the returned vfx/camera text into the shot; even if you only write a short phrase like vfx:"魔法阵" or cameraMovement:"环绕", save_script auto-expands it to the full senior-VFX description. Include @Image1 / @Video1 references as required by the mode. Then show the script to the user; NEVER call approve_script/approve_images on your own judgement—only after the user explicitly confirms that stage.',
-      'After script approval call generate_images (wait defaults true). After the user explicitly approves the generated images call approve_images. Call preview_clips and present duration/cost to the user; only call generate_clips with confirmPaid=true after explicit approval of the paid generation. Then call wait_clips, then render. For dialogue-driven editing, call action="edit" with operations: trim {op:"trim",clipId,start,duration}, split_clip {op:"split_clip",clipId,at} where at is the clip-local OUTPUT time in seconds, speed {op:"speed",clipId,rate}, remove_clip {op:"remove_clip",clipId}, reorder_clips {op:"reorder_clips",clipIds:[...all ids in order]}, add_clip {op:"add_clip",mediaId,insertAt?}, replace_clip {op:"replace_clip",clipId,mediaId}, reset_timeline, set_transition {type:"none"|"fade",duration,color}, add_audio {mediaId,kind:"voiceover"|"bgm"|"sfx",start,volume,loop}, update_audio {trackId,...}, remove_audio {trackId}, set_subtitles {cues:[{start,end,text}] | fromScript:true | enabled:false}, set_output {resolution,aspectRatio,fps}. Rendering is local and free; edit renders by default (render:false to only change the timeline). Use action="extract_frame" to export a still frame from a clip at a clip-local time (or mediaId+source time) as a PNG; use action="timeline_assets" to generate filmstrip thumbnails and audio waveform images for the visual timeline. project.timeline always contains computed clip offsets/durations/URLs.',
+      'When the user gives a novel/story: call action="create" with sourceText and optional targetDuration (for example 15 -> three ~5s shots) and optional folder (a custom absolute project folder; otherwise a fresh folder is created under the configured video output folder). Each project can be renamed with action="rename" or deleted with action="delete" + confirmDelete=true. Then improve the script with your own reasoning and call action="save_script" with a structured script (style: visualStyle/colorPalette/lighting/lens/film/aspectRatio/resolution/negative/continuity; characters; scenes[].location/timeOfDay/shots[] with title, summary, duration 4-30, shotSize, cameraMovement, lens, subjectAction, performance, lighting, vfx, sound, dialogue, transition, imagePrompt, videoPrompt). Write prompts like a senior VFX artist: exact shot size/lens/camera move, performance, lighting, physically correct particles/fluids/fire/smoke, continuity and exclusions. Users usually describe effects in simple words (魔法阵/剑气/雷电/粒子/镜头高级一点): the backend already has a built-in VFX and camera-language catalog. Call action="vfx_catalog" (optional query/category) to get detailed case fragments, and put the returned vfx/camera text into the shot; even if you only write a short phrase like vfx:"魔法阵" or cameraMovement:"环绕", save_script auto-expands it to the full senior-VFX description. Characters: if the user mentions a 主角/角色 or supplies a character image from the conversation, get the image ID from image_assets and pass characterAssetIds/characterName/characterDescription to create, or call action="add_character" with referenceAssetId (or referenceMediaId) later; the project workspace is updated live for the user. The character reference image is then used as the source for image edit/generation to create each storyboard keyframe (generate_images), and the approved storyboard keyframe becomes @Image1 for video generation. Include @Image1 / @Video1 references as required by the mode. Then show the script to the user; NEVER call approve_script/approve_images on your own judgement—only after the user explicitly confirms that stage.',
+      'After script approval call generate_images (wait defaults true) — if a character/reference image is set, it automatically uses image edit/generation to refine each storyboard image from that reference; pass useReference:false to use text-to-image only. After the user explicitly approves the generated images call approve_images. Call preview_clips and present duration/cost to the user; only call generate_clips with confirmPaid=true after explicit approval of the paid generation. Long videos are already split into multiple 4-30s shots (use set_duration to re-plan to a total duration); generate_clips creates the shot tasks in parallel, wait_clips downloads them all, then render merges them before editing. Then call wait_clips, then render. For dialogue-driven editing, call action="edit" with operations: trim {op:"trim",clipId,start,duration}, split_clip {op:"split_clip",clipId,at} where at is the clip-local OUTPUT time in seconds, speed {op:"speed",clipId,rate}, set_clip_audio {clipId,volume,muted} (native audio generated with the clip; no TTS needed), remove_clip {op:"remove_clip",clipId}, reorder_clips {op:"reorder_clips",clipIds:[...all ids in order]}, add_clip {op:"add_clip",mediaId,insertAt?}, replace_clip {op:"replace_clip",clipId,mediaId}, reset_timeline, set_transition {type:"none"|"fade",duration,color}, add_audio {mediaId,kind:"voiceover"|"bgm"|"sfx",start,volume,loop}, update_audio {trackId,...}, remove_audio {trackId}, set_subtitles {cues:[{start,end,text}] | fromScript:true | enabled:false}, set_output {resolution,aspectRatio,fps}. Rendering is local and free; edit renders by default (render:false to only change the timeline). Use action="extract_frame" to export a still frame from a clip at a clip-local time (or mediaId+source time) as a PNG; use action="timeline_assets" to generate filmstrip thumbnails and audio waveform images for the visual timeline. project.timeline always contains computed clip offsets/durations/URLs. Voice-over/TTS is optional: clips may already contain their own generated/native audio and render preserves it; only call voiceover when the user wants an extra spoken track.',
       'Voice-over: action="voiceover" calls the configured new-api /audio/speech TTS endpoint (paid, needs confirmPaid=true after user approval), or users can upload existing audio with upload_media and add it via edit/add_audio. When uploading or referring to media, always use the returned IDs (media-...), clip IDs (clip-...), track IDs (audio-...) and shot IDs (shot-...). Never invent IDs.',
     ].join(' '),
     parameters: {
@@ -219,12 +219,24 @@ export function registerVideoTools(ctx, studio, video, ready = Promise.resolve()
       properties: {
         action: {
           type: 'string',
-          enum: ['list', 'get', 'create', 'save_script', 'compile_prompts', 'approve_script', 'generate_images', 'approve_images', 'preview_clips', 'generate_clips', 'wait_clips', 'upload_media', 'set_shot_image', 'extract_frame', 'timeline_assets', 'vfx_catalog', 'voiceover', 'edit', 'render'],
+          enum: ['list', 'get', 'create', 'rename', 'delete', 'save_script', 'set_duration', 'compile_prompts', 'approve_script', 'generate_images', 'approve_images', 'add_character', 'preview_clips', 'generate_clips', 'wait_clips', 'upload_media', 'set_shot_image', 'extract_frame', 'timeline_assets', 'vfx_catalog', 'voiceover', 'edit', 'render'],
           description: 'Project workflow action.',
         },
         projectId: { type: 'string', description: 'Project ID (vid-...) returned by create/list.' },
         title: { type: 'string', description: 'Project/script title for create or save_script.' },
         sourceText: { type: 'string', description: 'Original novel/story text for create or save_script.' },
+        folder: { type: 'string', description: 'For create: optional custom absolute project folder (use ~ for home). All materials and final video go in configured subfolders inside it. Omit to create a fresh folder under the configured video output directory.' },
+        targetDuration: { type: 'number', description: 'Optional total video duration in seconds (4-900). create/save_script/set_duration split or merge shots into 4-30s pieces and distribute the total duration evenly (e.g. 15 -> 3 x 5s).' },
+        characterName: { type: 'string', description: 'Main character name for create/add_character (default 主角).' },
+        characterDescription: { type: 'string', description: 'Main character appearance/identity description for create/add_character.' },
+        characterWardrobe: { type: 'string', description: 'Wardrobe description for create/add_character.' },
+        characterAssetIds: { type: 'array', items: { type: 'string' }, description: 'Image asset IDs from image_assets to import as character reference images for create.' },
+        referenceAssetId: { type: 'string', description: 'For add_character: image asset ID from image_assets to use as the character reference.' },
+        referenceMediaId: { type: 'string', description: 'For add_character/generate_images: project image media ID to use as character/storyboard reference. For generate_images, overrides the character reference; pass useReference:false to ignore references.' },
+        useReference: { type: 'boolean', description: 'For generate_images: default true. Use the character/reference image through image edit/generation to produce storyboard keyframes; false uses text-to-image only.' },
+        characterId: { type: 'string', description: 'For add_character: existing character ID to update (optional).' },
+        confirmDelete: { type: 'boolean', description: 'For delete: must be true after the user explicitly confirms deleting the project.' },
+        deleteFiles: { type: 'boolean', description: 'For delete: default true. Delete project media/final files (only managed subfolders for custom folders; whole folder for auto-created project folders).' },
         script: { type: 'object', additionalProperties: true, description: 'Structured script object for save_script (style, characters, scenes[].shots[]).' },
         aspectRatio: { type: 'string', enum: ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'], description: 'Project aspect ratio for create.' },
         resolution: { type: 'string', enum: ['720p', '1080p', 'auto'], description: 'Project resolution for create.' },
@@ -285,6 +297,12 @@ export function registerVideoTools(ctx, studio, video, ready = Promise.resolve()
             sourceText: args.sourceText,
             aspectRatio: args.aspectRatio,
             resolution: args.resolution,
+            folder: args.folder,
+            targetDuration: args.targetDuration,
+            characterName: args.characterName,
+            characterDescription: args.characterDescription,
+            characterWardrobe: args.characterWardrobe,
+            characterAssetIds: args.characterAssetIds,
           })
           return {
             ok: true,
@@ -301,8 +319,18 @@ export function registerVideoTools(ctx, studio, video, ready = Promise.resolve()
           lines.push('把选中的 vfx 详情写入镜头 vfx 字段；也可以只写简短名称如“魔法阵”“剑气”“环绕”，保存脚本时会自动展开为完整描述。')
           return { ok: true, catalog, details: catalog, message: lines.join('\n') }
         }
-        if (action === 'delete') return { ok: false, message: '不支持删除项目，以免误删成片。', details: { code: 'UNSUPPORTED' } }
         if (!args.projectId) return { ok: false, message: '请提供 projectId。', details: { code: 'INVALID_REQUEST' } }
+        if (action === 'rename') {
+          const project = await video.renameProject({ projectId: args.projectId, title: args.title })
+          return { ok: true, project, message: `${projectSummary(project)}\n项目已重命名为「${project.title}」。` }
+        }
+        if (action === 'delete') {
+          if (args.confirmDelete !== true) {
+            return { ok: true, requiresConfirmation: true, message: '删除项目会移除工程记录及素材/成片文件；请先取得用户明确确认，再传 confirmDelete=true（deleteFiles:false 可只删工程记录保留文件）。' }
+          }
+          const result = await video.deleteProject({ projectId: args.projectId, confirmDelete: true, deleteFiles: args.deleteFiles !== false })
+          return { ok: true, message: `项目「${result.title}」已删除${result.deletedFiles ? '，相关素材与成片文件已清理' : '，文件已保留'}。`, details: result }
+        }
         if (action === 'get') {
           const project = await video.getProject(args.projectId)
           return { ok: true, project, message: projectSummary(project) }
@@ -324,12 +352,22 @@ export function registerVideoTools(ctx, studio, video, ready = Promise.resolve()
           const project = await video.compilePrompts({ projectId: args.projectId })
           return { ok: true, project, message: `${projectSummary(project)}\n已按结构化字段重新编译全部图片/视频提示词（覆盖手改的 imagePrompt/videoPrompt），确认状态已重置。` }
         }
+        if (action === 'set_duration') {
+          const project = await video.setTargetDuration({ projectId: args.projectId, targetDuration: args.targetDuration })
+          return { ok: true, project, message: `${projectSummary(project)}\n已按总时长 ${project.targetDuration || args.targetDuration} 秒重新拆分/合并镜头（每段 4–30 秒），图片与视频确认已重置，请审阅脚本并重新确认。` }
+        }
         if (action === 'approve_script') {
           const project = await video.approveScript({ projectId: args.projectId, approved: args.approved !== false })
           return { ok: true, project, message: `${projectSummary(project)}\n${args.approved === false ? '已撤销脚本确认。' : '脚本已确认。现在可调用 generate_images 生成分镜图（图片生成也可能产生费用，请先确认设置和数量）。'}` }
         }
         if (action === 'generate_images') {
-          await video.generateImages({ projectId: args.projectId, shotIds: args.shotIds, force: args.force === true })
+          await video.generateImages({
+            projectId: args.projectId,
+            shotIds: args.shotIds,
+            force: args.force === true,
+            useReference: args.useReference !== false,
+            referenceMediaId: args.referenceMediaId,
+          })
           const wait = args.wait !== false
           if (wait) {
             const waited = await video.waitForProjectImages({
@@ -436,6 +474,18 @@ export function registerVideoTools(ctx, studio, video, ready = Promise.resolve()
         if (action === 'set_shot_image') {
           const project = await video.setShotImage({ projectId: args.projectId, shotId: args.shotId, mediaId: args.mediaId })
           return { ok: true, project, message: `${projectSummary(project)}\n已替换镜头 ${args.shotId} 的分镜图；图片确认状态已重置，请让用户确认后重新调用 approve_images。` }
+        }
+        if (action === 'add_character') {
+          const project = await video.addCharacter({
+            projectId: args.projectId,
+            characterId: args.characterId,
+            name: args.characterName || args.name,
+            description: args.characterDescription,
+            wardrobe: args.characterWardrobe,
+            referenceAssetId: args.referenceAssetId,
+            referenceMediaId: args.referenceMediaId,
+          })
+          return { ok: true, project, message: `${projectSummary(project)}\n已更新角色设定（共 ${project.script?.characters?.length || 0} 个角色）。参考图会在下一次 generate_images 时自动用于生成每张分镜关键帧。` }
         }
         if (action === 'extract_frame') {
           const result = await video.extractFrame({

@@ -42,6 +42,7 @@ import {
 import { applyPresetsToPrompt, getVfxCatalog, matchCameraPresets, matchVfxPresets } from './video-vfx.js'
 import {
   ASPECT_RATIOS,
+  adaptScriptToTarget,
   assertScriptShape,
   autoScript,
   compileImagePrompt,
@@ -101,7 +102,7 @@ function emptyEdit() {
 
 function emptyShotState() {
   return {
-    image: { status: 'none', assetId: null, mediaId: null, jobId: null, file: '', prompt: '', error: '', generatedAt: null, stale: false },
+    image: { status: 'none', assetId: null, mediaId: null, referenceMediaId: null, referenceStudioAssetId: null, jobId: null, file: '', prompt: '', error: '', generatedAt: null, stale: false },
     clip: { status: 'none', taskRecordId: null, mediaId: null, mode: '', prompt: '', error: '', stale: false },
   }
 }
@@ -147,6 +148,8 @@ function normalizeTimelineClip(raw) {
     start: num(raw.start, 0, 0, 3600),
     duration,
     speed: num(raw.speed, 1, 0.25, 4),
+    volume: num(raw.volume, 1, 0, 4),
+    muted: raw.muted === true,
   }
 }
 
@@ -195,6 +198,9 @@ function defaultProject({ id, title, sessionId, folder, outputDir }) {
     sessionId,
     folder,
     outputDir,
+    managedFolder: false,
+    targetDuration: null,
+    referenceAssets: {},
     createdAt: stamp,
     updatedAt: stamp,
     sourceText: '',
@@ -409,11 +415,16 @@ export class VideoStudio {
     project.media = Array.isArray(raw.media) ? raw.media.slice(-MEDIA_LIMIT) : []
     project.thumbnails = raw.thumbnails && typeof raw.thumbnails === 'object' ? raw.thumbnails : {}
     project.waveforms = raw.waveforms && typeof raw.waveforms === 'object' ? raw.waveforms : {}
+    project.referenceAssets = raw.referenceAssets && typeof raw.referenceAssets === 'object' ? raw.referenceAssets : {}
+    project.managedFolder = raw.managedFolder === true
     project.renders = Array.isArray(raw.renders) ? raw.renders.slice(-RENDER_LIMIT) : []
     for (const { shot } of listShots(project.script)) {
       const state = emptyShotState()
       shot.image = { ...state.image, ...(shot.image && typeof shot.image === 'object' ? shot.image : {}) }
       shot.clip = { ...state.clip, ...(shot.clip && typeof shot.clip === 'object' ? shot.clip : {}) }
+    }
+    if (!project.script.characters?.length) {
+      try { this.autoFillMainCharacter(project) } catch {}
     }
     return project
   }
@@ -482,6 +493,8 @@ export class VideoStudio {
         sourceEnd: startSource + sourceDuration,
         mediaDuration: media.duration || 0,
         hasAudio: Boolean(media.hasAudio),
+        volume: num(clip.volume, 1, 0, 4),
+        muted: clip.muted === true,
         thumbnailUrls: Array.isArray(thumbnailInfo?.mediaIds) ? thumbnailInfo.mediaIds.map(id => mediaUrlById.get(id)).filter(Boolean) : [],
         waveformUrl: waveformInfo?.mediaId ? mediaUrlById.get(waveformInfo.mediaId) || '' : '',
       })
@@ -569,13 +582,124 @@ export class VideoStudio {
   }
 
   async ensureProjectDirs(folder) {
-    for (const name of ['images', 'clips', 'audio', 'renders', 'final', 'inputs']) {
+    for (const name of ['images', 'clips', 'audio', 'renders', 'final', 'inputs', 'frames']) {
       await fs.mkdir(join(folder, name), { recursive: true })
     }
   }
 
   async resolveRuntime() {
     return this.studio.resolveVideoRuntime()
+  }
+
+  async importStudioAssetToProject(project, assetId, { role = 'character', name = '角色参考' } = {}) {
+    const id = text(assetId, 160)
+    const cachedMediaId = project.referenceAssets?.[id]
+    const cached = cachedMediaId ? project.media.find(media => media.id === cachedMediaId) : null
+    if (cached && existsSync(this.resolveProjectFile(project, cached.file))) return cached
+    const asset = this.studio.getAsset(id)
+    if (!asset) fail('ASSET_NOT_FOUND', `找不到图片素材 ${id}`, 404)
+    if (project.sessionId && asset.sessionId !== project.sessionId) fail('ASSET_NOT_IN_SESSION', '图片素材不属于当前会话', 403)
+    const ext = asset.mime === 'image/jpeg' ? 'jpg' : asset.mime === 'image/webp' ? 'webp' : 'png'
+    const rel = `images/characters/${slugifyPrompt(name, 'character')}-${newId('ref-')}.${ext}`
+    const target = this.resolveProjectFile(project, rel)
+    await fs.mkdir(dirname(target), { recursive: true })
+    const buffer = await fs.readFile(this.studio.assetPath(asset))
+    await fs.writeFile(target, buffer, { flag: 'wx' })
+    const media = {
+      id: newId('media-'),
+      kind: 'image',
+      role,
+      name: text(name, 200) || `character-${asset.id}.${ext}`,
+      file: rel,
+      mime: asset.mime,
+      bytes: buffer.length,
+      width: asset.width,
+      height: asset.height,
+      duration: 0,
+      createdAt: now(),
+      sourceAssetId: asset.id,
+    }
+    project.media.push(media)
+    if (!project.referenceAssets) project.referenceAssets = {}
+    project.referenceAssets[asset.id] = media.id
+    return media
+  }
+
+  autoFillMainCharacter(project) {
+    if (!project.script) return null
+    if (project.script.characters.length) return project.script.characters[0]
+    const haystack = `${project.script.sourceText || project.sourceText || ''} ${project.title || ''}`
+    if (!/主角|角色|人物|男主|女主|主角团|主角是/.test(haystack)) return null
+    const sentences = (project.script.sourceText || project.sourceText || project.title || '').split(/[。！？!?\n]/).map(part => part.trim()).filter(Boolean)
+    const excerpt = sentences.find(sentence => /主角|角色|人物|男主|女主|主角团/.test(sentence)) || project.script.logline || project.title
+    const refMedia = project.media.find(media => media.role === 'character' && media.kind === 'image')
+    const character = {
+      id: 'char-main',
+      name: '主角',
+      description: text(excerpt, 1500) || '贯穿全片的核心角色，外观与服装以参考图与分镜为准',
+      wardrobe: '',
+      referenceMediaId: refMedia?.id || null,
+      referenceAssetId: refMedia?.sourceAssetId || null,
+      referenceStudioAssetId: null,
+    }
+    project.script.characters.push(character)
+    return character
+  }
+
+  async attachCharacter(project, input = {}) {
+    if (!project.script) fail('INVALID_PROJECT', '项目还没有脚本')
+    const requestedId = text(input.characterId, 120)
+    const name = text(input.name, 120) || '主角'
+    let character = requestedId
+      ? project.script.characters.find(item => item.id === requestedId)
+      : project.script.characters.find(item => item.id === 'char-main' || item.name === name)
+    if (!character) {
+      character = {
+        id: requestedId && !project.script.characters.some(item => item.id === requestedId) ? requestedId : newId('char-'),
+        name,
+        description: '',
+        wardrobe: '',
+        referenceMediaId: null,
+        referenceAssetId: null,
+        referenceStudioAssetId: null,
+      }
+      project.script.characters.push(character)
+    }
+    if (input.name !== undefined) character.name = name
+    if (input.description !== undefined) character.description = text(input.description, 1500)
+    if (input.wardrobe !== undefined) character.wardrobe = text(input.wardrobe, 800)
+    if (input.referenceAssetId) {
+      const media = await this.importStudioAssetToProject(project, input.referenceAssetId, { role: 'character', name: character.name })
+      character.referenceAssetId = text(input.referenceAssetId, 120)
+      character.referenceMediaId = media.id
+      character.referenceStudioAssetId = null
+    }
+    if (input.referenceMediaId) {
+      const media = this.requireMedia(project, input.referenceMediaId)
+      if (media.kind !== 'image') fail('INVALID_MEDIA', '角色参考图必须是图片素材')
+      character.referenceMediaId = media.id
+      character.referenceAssetId = media.sourceAssetId || null
+      character.referenceStudioAssetId = null
+    }
+    if (!character.referenceMediaId) {
+      const refMedia = project.media.find(media => media.role === 'character' && media.kind === 'image')
+      if (refMedia) character.referenceMediaId = refMedia.id
+    }
+    return character
+  }
+
+  async addCharacter(input = {}) {
+    return await this.withProject(input.projectId, async project => {
+      const character = await this.attachCharacter(project, input)
+      compilePromptsForScript(project.script)
+      for (const { shot } of listShots(project.script)) {
+        if (shot.image.prompt && shot.image.prompt !== shot.imagePrompt) shot.image.stale = true
+        if (shot.clip.prompt && shot.clip.prompt !== shot.videoPrompt) shot.clip.stale = true
+      }
+      this.clearApprovals(project)
+      await this.persist(project)
+      return this.publicProject(project, { character })
+    })
   }
 
   async createProject(input = {}) {
@@ -588,28 +712,124 @@ export class VideoStudio {
     const id = newId('vid-')
     const outputDir = normalizeDirectory(settings.videoOutputDir)
     const short = id.split('-').pop().slice(0, 8)
-    const folder = join(outputDir, `${slugifyPrompt(title, 'video')}-${short}`)
-    await fs.mkdir(folder, { recursive: true, mode: 0o700 }).catch(error => {
-      if (error?.code !== 'EEXIST') fail('VIDEO_OUTPUT_DIR_UNWRITABLE', `无法创建项目文件夹：${error.message}`)
-    })
+    const customFolder = text(input.folder ?? input.projectDir, 1000)
+    let folder
+    let managedFolder = false
+    if (customFolder) {
+      folder = normalizeDirectory(customFolder)
+      if (!folder) fail('INVALID_SETTINGS', '项目文件夹路径无效')
+      try {
+        await fs.mkdir(folder, { recursive: true })
+        await fs.access(folder, 2)
+      } catch (error) {
+        fail('VIDEO_OUTPUT_DIR_UNWRITABLE', `无法创建或写入自定义项目文件夹：${error instanceof Error ? error.message : String(error)}`)
+      }
+      if (existsSync(join(folder, 'project.json'))) fail('PROJECT_FOLDER_IN_USE', '该文件夹已经被另一个视频项目使用，请选择新的空文件夹')
+    } else {
+      folder = join(outputDir, `${slugifyPrompt(title, 'video')}-${short}`)
+      managedFolder = true
+      await fs.mkdir(folder, { recursive: true, mode: 0o700 }).catch(error => {
+        if (error?.code !== 'EEXIST') fail('VIDEO_OUTPUT_DIR_UNWRITABLE', `无法创建项目文件夹：${error.message}`)
+      })
+    }
     await this.ensureProjectDirs(folder)
     const project = defaultProject({ id, title, sessionId, folder, outputDir })
+    project.managedFolder = managedFolder
     project.styleDefaults = {
       aspectRatio: ASPECT_RATIOS.includes(input.aspectRatio) ? input.aspectRatio : (settings.videoDefaultAspect || '16:9'),
       resolution: RESOLUTIONS.includes(input.resolution) ? input.resolution : (settings.videoDefaultResolution || '1080p'),
     }
+    const requestedTarget = Number(input.targetDuration ?? input.duration)
+    project.targetDuration = Number.isFinite(requestedTarget) ? Math.min(900, Math.max(4, Math.round(requestedTarget))) : null
     project.sourceText = text(input.sourceText, 180000)
     project.script = autoScript({
       title,
       sourceText: input.sourceText || '',
       aspectRatio: project.styleDefaults.aspectRatio,
       resolution: project.styleDefaults.resolution,
+      targetDuration: project.targetDuration || undefined,
     })
     for (const { shot } of listShots(project.script)) Object.assign(shot, emptyShotState())
     project.script.sourceText = project.sourceText
     this.projects.set(id, project)
+    const assetIds = [
+      ...(Array.isArray(input.characterAssetIds) ? input.characterAssetIds : []),
+      ...(input.characterAssetId ? [input.characterAssetId] : []),
+    ].filter(Boolean)
+    let addedCharacter = false
+    if (input.characterName || input.characterDescription || assetIds.length || input.referenceAssetId) {
+      await this.attachCharacter(project, {
+        characterId: 'char-main',
+        name: input.characterName || '主角',
+        description: input.characterDescription,
+        wardrobe: input.characterWardrobe,
+        referenceAssetId: assetIds[0] || input.referenceAssetId,
+      })
+      addedCharacter = true
+    }
+    if (Array.isArray(input.characters)) {
+      for (const rawCharacter of input.characters.slice(0, 20)) {
+        if (!rawCharacter || typeof rawCharacter !== 'object') continue
+        await this.attachCharacter(project, rawCharacter)
+        addedCharacter = true
+      }
+    }
+    if (!project.script.characters.length) {
+      const auto = this.autoFillMainCharacter(project)
+      if (auto) addedCharacter = true
+    }
+    if (addedCharacter) compilePromptsForScript(project.script)
     await this.persist(project)
     return this.publicProject(project)
+  }
+
+  async renameProject(input = {}) {
+    return await this.withProject(input.projectId, async project => {
+      const title = text(input.title, 200)
+      if (!title) fail('INVALID_REQUEST', '请填写新的项目名称')
+      project.title = title
+      if (project.script) project.script.title = title
+      if (project.managedFolder && input.renameFolder !== false) {
+        const short = String(project.id).split('-').pop().slice(0, 8)
+        const nextFolder = join(project.outputDir, `${slugifyPrompt(title, 'video')}-${short}`)
+        if (resolve(nextFolder) !== resolve(project.folder) && !existsSync(nextFolder)) {
+          try {
+            await fs.rename(project.folder, nextFolder)
+            project.folder = nextFolder
+          } catch {}
+        }
+      }
+      await this.persist(project)
+      return this.publicProject(project)
+    })
+  }
+
+  async deleteProject(input = {}) {
+    if (input.confirmDelete !== true) fail('CONFIRMATION_REQUIRED', '删除项目需要明确确认，请传 confirmDelete=true')
+    const id = text(input.projectId, 120)
+    const project = this.getMutable(id)
+    const active = project.tasks.some(task => ['creating', 'queued', 'in_progress'].includes(task.status))
+    if (active) fail('PROJECT_BUSY', '项目还有正在进行的视频任务，请等待任务结束后再删除')
+    const folder = project.folder
+    const outputRoot = resolve(project.outputDir || '')
+    const resolvedFolder = resolve(folder)
+    const insideOutput = resolvedFolder === outputRoot || resolvedFolder.startsWith(outputRoot + sep)
+    const managed = project.managedFolder === true && insideOutput
+    this.projects.delete(id)
+    await this.writer.run(() => fs.rm(this.projectFile(id), { force: true }))
+    const deleteFiles = input.deleteFiles !== false
+    if (deleteFiles) {
+      if (managed) {
+        await fs.rm(folder, { recursive: true, force: true }).catch(() => {})
+      } else {
+        for (const name of ['images', 'clips', 'audio', 'renders', 'final', 'inputs', 'frames']) {
+          await fs.rm(join(folder, name), { recursive: true, force: true }).catch(() => {})
+        }
+        await fs.rm(join(folder, 'project.json'), { force: true }).catch(() => {})
+        await fs.rm(join(folder, 'script.json'), { force: true }).catch(() => {})
+      }
+    }
+    return { ok: true, projectId: id, folder, deletedFiles: deleteFiles, title: project.title }
   }
 
   listProjects(sessionId = '') {
@@ -664,7 +884,9 @@ export class VideoStudio {
     return await this.withProject(projectId, async project => {
       const aspectRatio = project.script?.style?.aspectRatio || project.styleDefaults.aspectRatio
       const resolution = project.script?.style?.resolution || project.styleDefaults.resolution
-      const script = input.script && typeof input.script === 'object'
+      const requestedTarget = Number(input.targetDuration ?? (input.script ? NaN : project.targetDuration))
+      const targetDuration = Number.isFinite(requestedTarget) ? Math.min(900, Math.max(4, Math.round(requestedTarget))) : null
+      let script = input.script && typeof input.script === 'object'
         ? normalizeScript(input.script, {
           title: input.title || project.title,
           aspectRatio,
@@ -675,16 +897,55 @@ export class VideoStudio {
           sourceText: input.sourceText ?? project.sourceText,
           aspectRatio,
           resolution,
+          targetDuration: targetDuration || undefined,
         })
+      if (input.script && targetDuration) script = adaptScriptToTarget(script, targetDuration)
       if (!script.sourceText && typeof input.sourceText === 'string') script.sourceText = text(input.sourceText, 180000)
+      const oldCharacters = project.script?.characters || []
+      if (!script.characters.length && oldCharacters.length) {
+        script.characters = oldCharacters.map(character => ({ ...character }))
+      }
+      for (const character of script.characters) {
+        const previous = oldCharacters.find(item => item.id === character.id || item.name === character.name)
+        if (!previous) continue
+        if (!character.referenceMediaId) character.referenceMediaId = previous.referenceMediaId || null
+        if (!character.referenceAssetId) character.referenceAssetId = previous.referenceAssetId || null
+        if (!character.referenceStudioAssetId) character.referenceStudioAssetId = previous.referenceStudioAssetId || null
+        if (!character.description) character.description = previous.description || ''
+        if (!character.wardrobe) character.wardrobe = previous.wardrobe || ''
+      }
       this.attachStates(project, script)
       assertScriptShape(script)
       project.script = script
+      if (targetDuration) project.targetDuration = targetDuration
+      if (!project.script.characters.length) this.autoFillMainCharacter(project)
       project.sourceText = script.sourceText || project.sourceText
       if (input.title) project.title = text(input.title, 200) || project.title
       else if (script.title) project.title = script.title
       this.clearApprovals(project)
       const shotIds = new Set(listShots(script).map(row => row.shot.id))
+      const before = project.edit.clips.length
+      project.edit.clips = project.edit.clips.filter(clip => !clip.shotId || shotIds.has(clip.shotId))
+      if (project.edit.clips.length !== before) project.edit.revision += 1
+      await this.persist(project)
+      return this.publicProject(project)
+    })
+  }
+
+  async setTargetDuration(input = {}) {
+    return await this.withProject(input.projectId, async project => {
+      const targetRaw = Number(input.targetDuration)
+      if (!Number.isFinite(targetRaw) || targetRaw < 4 || targetRaw > 900) {
+        fail('INVALID_REQUEST', '总时长必须是 4–900 秒之间的数字')
+      }
+      const target = Math.round(targetRaw)
+      const adapted = adaptScriptToTarget(project.script, target)
+      this.attachStates(project, adapted)
+      assertScriptShape(adapted)
+      project.script = adapted
+      project.targetDuration = target
+      this.clearApprovals(project)
+      const shotIds = new Set(listShots(adapted).map(row => row.shot.id))
       const before = project.edit.clips.length
       project.edit.clips = project.edit.clips.filter(clip => !clip.shotId || shotIds.has(clip.shotId))
       if (project.edit.clips.length !== before) project.edit.revision += 1
@@ -739,21 +1000,49 @@ export class VideoStudio {
       const selected = this.selectedShots(project, input.shotIds)
       await this.studio.requireReady()
       const style = project.script.style
+      const requestedReference = text(input.referenceMediaId, 120)
+        || project.script.characters.find(character => character.referenceMediaId)?.referenceMediaId
+        || null
+      let referenceMedia = null
+      let referenceStudioAssetId = null
+      if (requestedReference && input.useReference !== false) {
+        referenceMedia = this.requireMedia(project, requestedReference)
+        if (referenceMedia.kind !== 'image') fail('INVALID_MEDIA', '分镜参考图必须是图片素材')
+        referenceStudioAssetId = await this.ensureReferenceStudioAsset(project, referenceMedia)
+      }
+      const referenceName = project.script.characters.find(character => character.referenceMediaId === referenceMedia?.id)?.name || ''
       let requested = 0
       for (const { shot } of selected) {
         if (shot.image.status === 'queued' || shot.image.status === 'running') continue
         if (!input.force && shot.image.status === 'ready' && !shot.image.stale) continue
         if (!shot.imagePrompt) shot.imagePrompt = compileImagePrompt(shot, project.script)
-        const job = await this.studio.startGeneration({
-          sessionId: project.sessionId,
-          prompt: shot.imagePrompt,
-          n: 1,
-          size: imageSizeForAspect(style.aspectRatio),
-          requestId: `video-image-${project.id}-${shot.id}-${newId('r')}`,
-        })
+        let job
+        if (referenceStudioAssetId) {
+          job = await this.studio.startEdit({
+            sessionId: project.sessionId,
+            assetId: referenceStudioAssetId,
+            instruction: composeReferenceImageInstruction(shot.imagePrompt, referenceName),
+            useAnnotations: false,
+            n: 1,
+            size: imageSizeForAspect(style.aspectRatio),
+            requestId: `video-image-${project.id}-${shot.id}-${newId('r')}`,
+            batch: true,
+          })
+        } else {
+          job = await this.studio.startGeneration({
+            sessionId: project.sessionId,
+            prompt: shot.imagePrompt,
+            n: 1,
+            size: imageSizeForAspect(style.aspectRatio),
+            requestId: `video-image-${project.id}-${shot.id}-${newId('r')}`,
+            batch: true,
+          })
+        }
         shot.image = {
           status: job.status === 'succeeded' ? 'queued' : job.status === 'queued' || job.status === 'running' ? job.status : 'queued',
           assetId: null,
+          referenceMediaId: referenceMedia?.id || null,
+          referenceStudioAssetId: referenceStudioAssetId || null,
           jobId: job.id,
           file: '',
           prompt: shot.imagePrompt,
@@ -767,6 +1056,31 @@ export class VideoStudio {
       await this.persist(project)
       return this.publicProject(project)
     })
+  }
+
+  async ensureReferenceStudioAsset(project, media) {
+    const cacheKey = `media:${media.id}`
+    const cachedId = project.referenceAssets?.[cacheKey]
+    if (cachedId) {
+      const cached = this.studio.getAsset(cachedId)
+      if (cached && cached.sessionId === project.sessionId && existsSync(this.studio.assetPath(cached))) return cachedId
+    }
+    if (media.sourceAssetId) {
+      const source = this.studio.getAsset(media.sourceAssetId)
+      if (source && source.sessionId === project.sessionId && existsSync(this.studio.assetPath(source))) {
+        project.referenceAssets[cacheKey] = source.id
+        return source.id
+      }
+    }
+    const buffer = await fs.readFile(this.resolveProjectFile(project, media.file))
+    const asset = await this.studio.importReferenceImage({
+      sessionId: project.sessionId,
+      buffer,
+      name: media.name || 'reference',
+    })
+    if (!project.referenceAssets) project.referenceAssets = {}
+    project.referenceAssets[cacheKey] = asset.id
+    return asset.id
   }
 
   async approveImages(input = {}) {
@@ -1096,7 +1410,7 @@ export class VideoStudio {
       await this.persist(project)
       return list
     })
-    for (const item of prepared) {
+    const createOne = async item => {
       try {
         const created = await createVideoTask({
           baseUrl: item.runtime.baseUrl,
@@ -1140,6 +1454,14 @@ export class VideoStudio {
         })
       }
     }
+    const queue = [...prepared]
+    const workerCount = Math.min(3, queue.length)
+    await Promise.all(Array.from({ length: workerCount }, async () => {
+      while (queue.length) {
+        const item = queue.shift()
+        if (item) await createOne(item)
+      }
+    }))
     return await this.getProject(projectId, { sync: false })
   }
 
@@ -1218,6 +1540,8 @@ export class VideoStudio {
           start: 0,
           duration: null,
           speed: 1,
+          volume: 1,
+          muted: false,
         })
         changed = true
       }
@@ -1725,6 +2049,8 @@ export class VideoStudio {
           start: 0,
           duration: null,
           speed: 1,
+          volume: 1,
+          muted: false,
         })
       }
     }
@@ -1775,6 +2101,11 @@ export class VideoStudio {
         this.ensureEditableTimeline(project)
         const clip = findClip(op.clipId)
         clip.speed = num(op.rate ?? op.speed, 1, 0.25, 4)
+      } else if (kind === 'set_clip_audio') {
+        this.ensureEditableTimeline(project)
+        const clip = findClip(op.clipId)
+        if (op.volume !== undefined) clip.volume = num(op.volume, clip.volume ?? 1, 0, 4)
+        if (op.muted !== undefined) clip.muted = op.muted === true
       } else if (kind === 'remove_clip') {
         this.ensureEditableTimeline(project)
         const clip = findClip(op.clipId)
@@ -1799,6 +2130,8 @@ export class VideoStudio {
           start: num(op.start, 0, 0, 36000),
           duration: op.duration === null || op.duration === undefined || op.duration === '' ? null : num(op.duration, null, 0.2, 3600),
           speed: num(op.speed, 1, 0.25, 4),
+          volume: num(op.volume, 1, 0, 4),
+          muted: op.muted === true,
         }
         const at = Number.isInteger(op.insertAt) ? Math.min(project.edit.clips.length, Math.max(0, op.insertAt)) : project.edit.clips.length
         project.edit.clips.splice(at, 0, clip)
@@ -1942,7 +2275,14 @@ export class VideoStudio {
       if (!(media.duration > 0) || available <= 0.01) fail('INVALID_EDIT', `时间线片段 ${clip.title || clip.id} 的裁剪范围超出素材时长`)
       const sourceDuration = clip.duration === null || clip.duration === undefined ? available : clip.duration
       const outDuration = Math.max(0.2, sourceDuration / speed)
-      clipPlan.push({ path: mediaPath, start, duration: sourceDuration, speed })
+      clipPlan.push({
+        path: mediaPath,
+        start,
+        duration: sourceDuration,
+        speed,
+        volume: clip.muted === true ? 0 : num(clip.volume, 1, 0, 4),
+        muted: clip.muted === true,
+      })
       timeline.push({ clip, media, start: offset, duration: outDuration, sourceStart: start, sourceDuration })
       offset += outDuration
     }
@@ -2106,6 +2446,8 @@ export class VideoStudio {
             start: item.sourceStart,
             duration: item.sourceDuration,
             speed: item.clip.speed,
+            volume: item.clip.volume ?? 1,
+            muted: item.clip.muted === true,
           })),
         }
         project.renders.push(render)
@@ -2590,4 +2932,14 @@ function sleep(ms, signal) {
 function evenDimension(value) {
   const n = Math.round(num(value, 1280, 160, 4096))
   return n % 2 === 0 ? n : n - 1
+}
+
+function composeReferenceImageInstruction(prompt, characterName = '') {
+  const who = characterName ? `参考图中的角色「${characterName}」` : '参考图中的主体角色'
+  return [
+    `以参考图作为角色与视觉设定依据：保持${who}的身份、脸型、发型、服装、配色与关键特征一致，不要改变角色外观或替换人物。`,
+    '请根据下面的镜头描述重新构图，生成一张完整的电影分镜关键帧；不要保留参考图里的拼图、多视角设定页、白底或文字说明版式。',
+    '',
+    prompt,
+  ].join('\n')
 }

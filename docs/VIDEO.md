@@ -30,7 +30,7 @@
 
 在对话里直接说“把这段小说做成 6 个镜头的视频，先给我脚本”，或把小说发给助手。助手会：
 
-1. 调用 `video_project action="create"`，在视频输出文件夹中创建**新的项目文件夹**并生成可编辑草稿。内置规则会把段落拆成场景、句子拆成镜头，提取引号对白，并补全镜头语言、光影、特效和声音字段。
+1. 调用 `video_project action="create"`（可传 `folder` 自定义项目文件夹；不传则在视频输出文件夹中创建**新的项目文件夹**）并生成可编辑草稿。可传 `targetDuration`（4–900 秒）让长视频自动拆成多段 4–30 秒的镜头，例如 15 秒 → 3 个 5 秒镜头。内置规则会把段落拆成场景、句子拆成镜头，提取引号对白，并补全镜头语言、光影、特效和声音字段。
 2. 助手可以基于故事内容润色脚本，调用 `save_script` 保存。结构化脚本字段包括：
    - 风格：`visualStyle`、`colorPalette`、`lighting`、`lens`、`film`、`aspectRatio`、`resolution`、`negative`、`continuity`；
    - 角色：`characters[].name/description/wardrobe`；
@@ -41,6 +41,19 @@
 5. 调用 `preview_clips` 展示每个镜头的时长、模式和预估费用。只有用户明确批准这笔付费后，才调用 `generate_clips` 并传 `confirmPaid=true`。
 6. 调用 `wait_clips` 等待并下载全部片段；片段保存到项目 `clips/` 并自动按脚本顺序进入时间线。
 7. 调用 `render` 用内置 FFmpeg 拼接、混音、烧录字幕，输出到项目 `final/`。
+
+### 主角、参考图与分镜生成
+
+- 当原文/标题提到“主角 / 角色 / 人物 / 男主 / 女主 / 主角团”，或通过 `characterAssetIds`（对话中由 `image_assets` 获取的图片 ID）传入角色参考图时，创建项目会自动填充“主角”角色卡片，并把参考图复制到项目 `images/characters/`。
+- 对话中要把某张角色图绑定为主角：`video_project action="add_character"`，传 `characterName`、`characterDescription`、`referenceAssetId`（对话图片素材 ID）或 `referenceMediaId`（项目内图片素材 ID）。也可以随时更新已有角色。
+- 已绑定角色参考图时，`generate_images` **默认走图片编辑/生成参考流程**：把角色参考图作为参考来源，调用图片编辑模型按每个镜头的 `imagePrompt` 重新构图并生成一张完整分镜关键帧；避免直接保留参考图中的拼图/白底设定页版式。传 `useReference:false` 可改为纯文生图。生成的分镜图确认后，会作为视频生成的 `@Image1` 首帧。
+- `save_script` 可继续携带 `characters[]`；角色描述/服装会写入分镜提示词，参考图绑定会在保存脚本时保留。
+
+### 项目文件夹、重命名与删除
+
+- 每个项目默认在“视频输出文件夹”下创建独立文件夹；`create` 传入 `folder`（支持 `~`）可使用自定义路径。项目内的分镜图、角色参考图、生成片段、音频、抽帧和成片分别保存在 `images/`、`clips/`、`audio/`、`frames/`、`final/` 等子目录，全部位于该项目文件夹内。
+- `video_project action="rename"` 可修改项目名称；自动创建的项目文件夹会同步改名（自定义文件夹只改项目名称）。
+- `video_project action="delete"` 需要显式 `confirmDelete:true`；默认 `deleteFiles:true` 会清理项目文件（自动创建的文件夹整体删除，自定义文件夹只清理本插件管理的子目录，保留用户其他文件）；`deleteFiles:false` 只删除工程记录。仍有进行中的视频任务时拒绝删除。
 
 脚本提示词采用“资深特效师/摄影指导”能直接执行的写法：精确景别、镜头焦段、运动方式、表演节奏、主光/轮廓光/体积光、物理正确的粒子/流体/烟火/破碎、次级运动、运动模糊、连续性约束，以及“无字幕/水印/logo/分屏”等排除项。视频提示词编译器支持以下模式：
 
@@ -75,16 +88,17 @@
 
 在对话输入框右侧点 **视频工坊**，可以：
 
-- 新建项目（每个项目一个独立文件夹），切换已有项目；
+- 新建项目（可自定义项目文件夹与目标总时长），切换已有项目；已有项目可改名、删除、按新总时长重新拆分镜头；
 - 可视化编辑脚本（风格、角色、场景、镜头字段与提示词），保存、重编译、确认脚本；
-- 生成/重生成分镜图，确认分镜图，上传图片替换分镜；
+- 生成/重生成分镜图（默认使用角色/参考图驱动图片编辑生成），确认分镜图，上传图片替换分镜；
+- 自动显示并编辑“主角/角色”设定与参考图；
 - 选择生成模式（图生视频/文生视频/首尾帧/视频参考/视频编辑/视频续拍），选择尾帧图片或参考视频，查看费用预估后确认生成；
 - 查看段任务进度、下载错误与重试；
 - **可视化时间线**：视频片段按实际时长排布，带缩略图胶片条、音频波形、时间刻度与播放头；支持点击/拖动定位、逐帧步进、在播放头处分割、拖动裁剪手柄、抽取当前帧为 PNG；
-- 编辑时间线（裁剪、变速、删除、上下移动、插入上传视频、转场）、调整音轨、生成配音、烧录脚本对白字幕、渲染成片；
+- 编辑时间线（裁剪、变速、删除、上下移动、插入上传视频、转场）、调整片段原声音量/静音、调整音轨、可选 TTS 配音、烧录脚本对白字幕、渲染成片；
 - 播放和打开最终 MP4，查看项目文件夹与最近成片路径。
 
-工作台在存在图片任务或视频任务时会自动轮询同一批任务；切换项目或离开页面不会丢失任务记录。
+工作台会持续与后端同步（约每 2 秒），在对话中调用 `video_project` 修改脚本、角色、图片、片段或时间线后，无需手动刷新即可看到变化；切换项目或离开页面不会丢失任务记录。
 
 ## 3. 独立对话工具
 
@@ -104,9 +118,9 @@
 
 负责项目化流程与剪辑。常用动作：
 
-- `create` / `list` / `get`；
-- `save_script` / `compile_prompts` / `approve_script`；
-- `generate_images` / `approve_images` / `set_shot_image`；
+- `create` / `list` / `get` / `rename` / `delete`；
+- `save_script` / `set_duration` / `compile_prompts` / `approve_script`；
+- `generate_images` / `approve_images` / `set_shot_image` / `add_character`；
 - `preview_clips` / `generate_clips` / `wait_clips`；
 - `extract_frame` / `timeline_assets`：抽帧并保存为项目 `frames/` 下的 PNG；按需生成时间线缩略图和音频波形图；
 - `upload_media` / `voiceover`；
@@ -119,6 +133,7 @@
 | 裁剪 | `{op:"trim", clipId, start, duration}`；`duration:null` 表示到素材结尾；`start`/`duration` 按素材原始时间计算。 |
 | 分割 | `{op:"split_clip", clipId, at}`；`at` 是片段内部按成片时间计算的偏移（秒，已考虑变速），在时间线上插入第二个片段。 |
 | 变速 | `{op:"speed", clipId, rate}`，`0.25–4`。 |
+| 片段原声 | `{op:"set_clip_audio", clipId, volume, muted}`；`volume` 0–4，`muted:true` 静音。视频片段自带原声默认保留。 |
 | 删除片段 | `{op:"remove_clip", clipId}`。 |
 | 重排 | `{op:"reorder_clips", clipIds:[...]}`，必须给出当前时间线全部片段 ID。 |
 | 插入/替换 | `{op:"add_clip", mediaId, insertAt?}`、`{op:"replace_clip", clipId, mediaId}`。 |
@@ -141,7 +156,12 @@
 
 - `voiceover` 调用 new-api 的 OpenAI 兼容 `POST /v1/audio/speech`（`model`、`voice`、`input`、`response_format:"mp3"`），保存到项目 `audio/` 并自动添加为 `voiceover` 音轨。该请求可能产生费用，必须显式传 `confirmPaid=true`；如果服务未开通 TTS 或模型/音色不存在，会返回上游错误并提示改用上传音频。
 - 也可以在工作台或 `upload_media` 上传已有 MP3/WAV/M4A 等音频，再用 `edit/add_audio` 作为配音、背景音乐或音效，支持起始时间、音量、循环与淡入淡出。
+- **TTS 是可选的附加音轨，不是视频生成的必需步骤**：视频片段可能自带对白/环境声，渲染管线默认保留并支持调音量/静音；只有需要额外旁白/配音时才调用 `/audio/speech`（产生额外的 new-api 费用）或上传音频。
 - 混音使用加性混合（保留视频原声），不会把原声和配音自动减半；请在必要时调整各音轨音量避免削波。
+
+### 关于“视频付费”
+
+界面里的费用确认指的是：调用你配置的 **new-api 视频/TTS 接口**会按用量计费，**不是插件收费**。视频片段按镜头时长估算（默认 $0.15/秒，实际以 new-api 账单为准）；TTS 费用由 new-api 的 `/audio/speech` 模型定价决定。点击确认按钮只会提交已展示的生成请求，不会自动续费或重复创建任务。长视频的多个镜头会并行提交生成任务，全部下载完成后再按时间线合并、剪辑和渲染。
 
 ## 4. 任务、恢复与费用
 

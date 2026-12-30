@@ -391,7 +391,7 @@ export class ImageStudio {
     const requestId = typeof input.requestId === 'string' ? input.requestId.slice(0, 200) : ''
     const existing = this.findRecentByRequest(sessionId, requestId)
     if (existing) return publicJob(existing)
-    if (this.sessionActiveCount(sessionId) >= 2) fail('BUSY', '当前会话已有两个任务在进行，请等待完成或取消其中一个', 429)
+    if (this.sessionActiveCount(sessionId) >= 2 && input.batch !== true) fail('BUSY', '当前会话已有两个任务在进行，请等待完成或取消其中一个', 429)
     const runtime = await this.captureRuntimeProfile('generate')
     const job = this.createJob({
       sessionId,
@@ -428,7 +428,7 @@ export class ImageStudio {
     const requestId = typeof input.requestId === 'string' ? input.requestId.slice(0, 200) : ''
     const existing = this.findRecentByRequest(sessionId, requestId)
     if (existing) return publicJob(existing)
-    if (this.sessionActiveCount(sessionId) >= 2) fail('BUSY', '当前会话已有两个任务在进行，请等待完成或取消其中一个', 429)
+    if (this.sessionActiveCount(sessionId) >= 2 && input.batch !== true) fail('BUSY', '当前会话已有两个任务在进行，请等待完成或取消其中一个', 429)
     const runtime = await this.captureRuntimeProfile('edit')
     const annotation = useAnnotations ? await this.resolveAnnotations(sessionId, source) : null
     const prompt = annotation ? composeAnnotationPrompt(instruction, annotation.items, source) : instruction
@@ -830,6 +830,42 @@ export class ImageStudio {
     this.assets.set(id, asset)
     await this.saveAssets()
     return publicAsset(asset)
+  }
+
+  /** Store an image as a reusable internal reference asset without exporting or adding it to the canvas board. */
+  async importReferenceImage(input) {
+    const sessionId = String(input.sessionId ?? '').trim()
+    if (!sessionId) fail('INVALID_REQUEST', '缺少会话 ID')
+    const buffer = Buffer.isBuffer(input.buffer) ? input.buffer : decodeBase64(input.data)
+    const info = validateImage(buffer, { maxBytes: 30 * 1024 * 1024 })
+    const id = newId('ref-')
+    const file = `${id}.${info.ext}`
+    await fs.writeFile(join(this.paths.assetsDir, file), buffer, { flag: 'wx' })
+    const asset = {
+      id,
+      kind: 'upload',
+      sessionId,
+      file,
+      mime: info.mime,
+      width: info.width,
+      height: info.height,
+      bytes: buffer.length,
+      sha256: sha256(buffer),
+      prompt: '',
+      instruction: '',
+      sourceAssetId: null,
+      source: 'reference',
+      model: '',
+      params: { reference: true, name: String(input.name || '').slice(0, 200) },
+      revisedPrompt: '',
+      jobId: null,
+      createdAt: new Date().toISOString(),
+      exportedPath: '',
+      exportError: '',
+    }
+    this.assets.set(id, asset)
+    await this.saveAssets()
+    return asset
   }
 
   async reexportAsset(input) {

@@ -607,10 +607,12 @@ export async function renderSequence({
 
       let audioSource
       const af = []
+      const clipVolume = clip.muted === true ? 0 : clampNumber(clip.volume, 0, 4, 1)
       if (info.hasAudio) {
         audioSource = '[0:a:0]'
         af.push('aresample=44100', 'aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo')
         af.push(...atempoChain(speed))
+        if (Math.abs(clipVolume - 1) > 1e-9) af.push(`volume=${fmtNum(clipVolume, 4)}`)
         af.push('apad', `atrim=0:${fmtNum(clipDur, 6)}`, 'asetpts=N/SR/TB')
       } else {
         audioSource = ''

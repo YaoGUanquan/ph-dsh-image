@@ -190,7 +190,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
 .phvid-tl-clip-title{font-size:10px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dsw-alias-label-primary)}
 .phvid-tl-clip-dur{font-size:9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}
 .phvid-tl-clip-caption{position:relative;z-index:1;display:block;padding:1px 4px;font-size:9px;line-height:13px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-1);border-top:1px solid var(--dsw-alias-border-l1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
-.phvid-tl-clip-audio{position:absolute;top:2px;right:4px;z-index:1;font-size:10px;line-height:1;color:var(--dsw-alias-label-primary);pointer-events:none}
+.phvid-tl-clip-audio{position:absolute;top:2px;right:2px;z-index:1;font-size:9px;line-height:13px;padding:0 3px;border-radius:3px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l1);pointer-events:none;white-space:nowrap}
 .phvid-tl-handle{position:absolute;top:-3px;bottom:-3px;width:10px;padding:0;margin:0;border-radius:4px;border:1px solid var(--dsw-alias-bg-base);background:var(--dsw-alias-brand-primary);cursor:ew-resize;z-index:4;touch-action:none;box-sizing:border-box;opacity:.95}
 .phvid-tl-handle.left{left:-5px}
 .phvid-tl-handle.right{right:-5px}
@@ -221,8 +221,31 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
 .phvid-vfx-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px}
 .phvid-vfx-current{margin-top:6px;padding:5px 8px;border-radius:6px;background:var(--dsw-alias-bg-layer-2);border:1px dashed var(--dsw-alias-border-l1);font-size:11px;line-height:1.5;color:var(--dsw-alias-label-secondary);word-break:break-word;overflow-wrap:anywhere}
 .phvid-vfx-current b{color:var(--dsw-alias-label-primary);font-weight:500}
+.phvid-sync{font-size:11px;color:var(--dsw-alias-label-secondary);white-space:nowrap;font-variant-numeric:tabular-nums}
+.phvid-sync.error{color:var(--dsw-alias-state-error-primary)}
+.phvid-project-row{display:flex;align-items:stretch;gap:4px;min-width:0}
+.phvid-project-row>.phvid-project-btn{flex:1;min-width:0;width:auto}
+.phvid-project-row-actions{display:flex;flex-direction:column;gap:3px;flex:none}
+.phvid-feehint{margin-top:6px;padding:6px 8px;border-radius:6px;font-size:11px;line-height:1.5;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1)}
+.phvid-char-ref{display:flex;align-items:flex-start;gap:8px;flex-wrap:wrap;margin-top:6px;padding:6px;border:1px dashed var(--dsw-alias-border-l1);border-radius:6px;background:var(--dsw-alias-bg-layer-2)}
+.phvid-char-refthumb{display:block;width:72px;height:72px;object-fit:cover;border-radius:5px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);flex:none}
+.phvid-char-refempty{display:flex;align-items:center;justify-content:center;text-align:center;font-size:10px;color:var(--dsw-alias-label-secondary);padding:4px;width:72px;height:72px;border-radius:5px;border:1px dashed var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);box-sizing:border-box;flex:none}
+.phvid-char-refbody{flex:1;min-width:150px;display:flex;flex-direction:column;gap:4px}
+.phvid-char-refrow{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.phvid-char-refrow>.phimg-select{flex:1;min-width:110px;width:auto}
+.phvid-addchar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px;padding:6px 8px;border-radius:6px;background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1)}
+.phvid-addchar>.phimg-input{flex:1;min-width:100px;height:27px;font-size:11px}
+.phvid-addchar>.phimg-select{flex:1;min-width:120px;width:auto;height:27px;font-size:11px}
+.phvid-clip-audio{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px;padding:5px 8px;border-radius:6px;background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);font-size:11px}
+.phvid-clip-audio>.phvid-audio-volume{width:74px;flex:none;height:26px;font-size:11px;padding:0 6px}
+.phvid-clip-audio label{display:inline-flex;align-items:center;gap:3px;white-space:nowrap}
+.phvid-tts{margin-top:8px;border:1px solid var(--dsw-alias-border-l1);border-radius:7px;padding:0 8px 8px;background:var(--dsw-alias-bg-base)}
+.phvid-tts>summary{padding:7px 0;cursor:pointer;user-select:none;font-size:11px;font-weight:600;color:var(--dsw-alias-label-secondary)}
+.phvid-tts[open]>summary{border-bottom:1px solid var(--dsw-alias-border-l1);margin-bottom:6px}
+.phvid-duration-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px;padding:6px 8px;border-radius:6px;background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);font-size:11px}
+.phvid-duration-row>.phimg-input{width:84px;flex:none;height:26px;font-size:11px;padding:0 6px}
 @media (max-width:480px){.phvid-grid3{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
-@media (max-width:400px){.phvid-tl,.phvid-vfx{padding:6px}.phvid-tl-controls{gap:3px}.phvid-tl-controls .phimg-btn{padding:0 6px}.phvid-tl-time{margin-left:0;width:100%}.phvid-tl-video{max-height:180px;min-height:110px}.phvid-tl-framegrid{grid-template-columns:repeat(auto-fill,minmax(92px,1fr))}.phvid-tl-playhead-label{font-size:8px}.phvid-vfx .phvid-grid3{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:400px){.phvid-tl,.phvid-vfx{padding:6px}.phvid-tl-controls{gap:3px}.phvid-tl-controls .phimg-btn{padding:0 6px}.phvid-tl-time{margin-left:0;width:100%}.phvid-tl-video{max-height:180px;min-height:110px}.phvid-tl-framegrid{grid-template-columns:repeat(auto-fill,minmax(92px,1fr))}.phvid-tl-playhead-label{font-size:8px}.phvid-vfx .phvid-grid3{grid-template-columns:minmax(0,1fr)}.phvid-project-row{flex-wrap:wrap}.phvid-project-row-actions{flex-direction:row}.phvid-clip-audio>.phvid-audio-volume{width:64px}.phvid-char-refthumb,.phvid-char-refempty{width:56px;height:56px}}
 `
 
     async function api(method, body) {
@@ -911,7 +934,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
                 h('input', { className: 'phimg-input', value: form.videoOutputDir, onChange: setField('videoOutputDir'), onBlur: saveVideoOutputDirOnBlur, placeholder: '例如 D:\\Videos\\ph-dsh-image', spellCheck: false, 'aria-label': '视频输出文件夹' }),
                 h('button', { className: 'phimg-btn', type: 'button', onClick: chooseVideoOutputFolder, disabled: Boolean(busy) }, busy === 'pickVideo' ? '选择中…' : '选择文件夹'),
               ),
-              h('span', { className: 'phimg-muted' }, '每个视频项目会在这里创建独立文件夹，保存脚本、分镜图、片段、素材与成片。'),
+              h('span', { className: 'phimg-muted' }, '这是新建项目时的默认上级目录（也可在“新建项目”里指定独立项目文件夹）。每个项目的全部素材与成片都保存在各自项目文件夹的 images（分镜图）/ clips（视频片段）/ audio（音频）/ inputs（上传素材）/ frames（缩略图、波形、抽帧）/ renders / final（成片）子目录中。'),
             ),
           ),
           h('div', { className: 'phimg-grid-3' },
@@ -963,7 +986,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
               : (needsFreshVideoKey(form) ? '视频服务地址主机已变化，需要重新输入视频 API Key 后才会保存。' : ''),
           }),
           h(Banner, { kind: ffmpegStatus ? (ffmpegStatus.available ? 'ok' : 'warn') : 'warn', text: ffmpegText }),
-          h('p', { className: 'phimg-muted', style: { marginTop: '8px' } }, '视频 API Key：' + (videoKeyStored ? '已配置' : '未配置') + (view.videoCredentialFallback ? '（当前沿用图片服务的密钥）' : '') + '；界面不会读回明文。修改会自动保存；视频片段生成、配音与图片生成会调用付费接口，只有明确点击并确认后才会提交。'),
+          h('p', { className: 'phimg-muted', style: { marginTop: '8px' } }, '视频 API Key：' + (videoKeyStored ? '已配置' : '未配置') + (view.videoCredentialFallback ? '（当前沿用图片服务的密钥）' : '') + '；界面不会读回明文。修改会自动保存；视频片段生成、TTS 配音与图片生成会调用 new-api 接口，由你配置的 new-api 账户按量计费（实际以 new-api 账单为准），插件本身不收费；只有明确点击并确认后才会提交。'),
         ),
 
         h('section', { className: 'phimg-card' },
@@ -1973,6 +1996,8 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
       ['clips_ready', '片段就绪'],
       ['rendered', '已出片'],
     ]
+    const SYNC_POLL_MS = 1750
+    const SYNC_LIST_EVERY = 4
     const VIDEO_MODE_DEFS = [
       ['image_to_video', '图生视频（默认，以分镜图为首帧）'],
       ['text_to_video', '文生视频（仅使用提示词）'],
@@ -2007,6 +2032,16 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
       if (!Number.isFinite(n)) return '0'
       return String(Math.round(n * 100) / 100)
     }
+
+    function phLocalClock(date) {
+      const d = date instanceof Date ? date : new Date()
+      const pad = value => String(value).padStart(2, '0')
+      return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds())
+    }
+
+    const PLUGIN_FEE_HINT = '插件本身不收费；视频生成与 TTS 的费用由你配置的 new-api 账户产生，实际以 new-api 账单为准。'
+    const PARALLEL_SHOTS_HINT = '多个镜头的视频会并行提交生成，完成后在本机按时间线合并/渲染成片。'
+    const NATIVE_AUDIO_HINT = '视频片段自带原声会被保留并可调音量/静音；只有需要额外旁白/配音时才使用 TTS 或上传音频。'
 
     function phClamp(value, min, max) {
       const n = Number(value)
@@ -2057,7 +2092,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
       const clips = Array.isArray(timeline.clips) ? timeline.clips : []
       const tracks = Array.isArray(timeline.audioTracks) ? timeline.audioTracks : []
       return [
-        'c:' + clips.map(clip => [clip.id, clip.mediaId, clip.url, clip.offset, clip.duration, clip.speed, clip.sourceStart, clip.sourceDuration, clip.kind].join(':')).join(','),
+        'c:' + clips.map(clip => [clip.id, clip.mediaId, clip.url, clip.offset, clip.duration, clip.speed, clip.sourceStart, clip.sourceDuration, clip.kind, clip.volume == null ? 1 : clip.volume, clip.muted ? 1 : 0].join(':')).join(','),
         'a:' + tracks.map(track => [track.id, track.mediaId, track.url, track.start, track.duration, track.volume, track.loop ? 1 : 0].join(':')).join(','),
         't:' + (Number(timeline.duration) || 0) + ':' + (Number(timeline.fps) || 0),
       ].join('|')
@@ -2260,17 +2295,23 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         case 'approveImages': return '正在更新分镜图确认状态…'
         case 'preview': return '正在预估视频费用…'
         case 'previewForPay': return '正在预估视频费用…'
-        case 'clips': return '正在创建视频生成任务（付费接口）…'
+        case 'clips': return '正在调用视频模型创建生成任务（按 new-api 计费）…'
         case 'waitClips': return '正在等待视频任务完成（最长 30 分钟）…'
         case 'edit': return '正在应用时间线修改…'
         case 'split': return '正在播放头处分割片段…'
         case 'extractFrame': return '正在抽取当前帧…'
         case 'trim': return '正在保存片段裁剪…'
         case 'timelineAssets': return '正在生成缩略图/波形…'
-        case 'voiceover': return '正在生成配音（付费接口）…'
+        case 'voiceover': return '正在生成 TTS 配音（调用 new-api /audio/speech）…'
         case 'render': return '正在本地渲染成片（可能需要几分钟）…'
         case 'refresh': return '正在刷新项目…'
         case 'setShotImage': return '正在替换分镜图…'
+        case 'rename': return '正在重命名项目…'
+        case 'delete': return '正在删除项目…'
+        case 'setDuration': return '正在按总时长重新拆分镜头…'
+        case 'addCharacter': return '正在保存角色 / 参考图…'
+        case 'clipAudio': return '正在保存片段原声设置…'
+        case 'pickProjectFolder': return '正在选择项目文件夹…'
         default: return '处理中…'
       }
     }
@@ -2360,12 +2401,22 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
       const [replaceShotId, setReplaceShotId] = useState('')
       const [replaceMediaId, setReplaceMediaId] = useState('')
       const [uploading, setUploading] = useState(false)
+      const [newFolder, setNewFolder] = useState('')
+      const [newTargetDuration, setNewTargetDuration] = useState('')
+      const [rebuildDuration, setRebuildDuration] = useState('')
+      const [syncAt, setSyncAt] = useState('')
+      const [syncError, setSyncError] = useState('')
+      const [charRefEdits, setCharRefEdits] = useState({})
+      const [newCharName, setNewCharName] = useState('')
+      const [newCharRefMediaId, setNewCharRefMediaId] = useState('')
+      const [useReferenceImages, setUseReferenceImages] = useState(true)
+      const [imageReferenceMediaId, setImageReferenceMediaId] = useState('')
+      const [clipAudioEdits, setClipAudioEdits] = useState({})
 
       const projectRef = useRef(null)
       const draftRef = useRef(null)
       const draftDirtyRef = useRef(false)
       const draftProjectRef = useRef('')
-      const getInFlightRef = useRef(false)
       const [playhead, setPlayhead] = useState(0)
       const [playing, setPlaying] = useState(false)
       const [selectedClipId, setSelectedClipId] = useState('')
@@ -2550,6 +2601,8 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
           } catch {}
           return
         }
+        try { video.muted = clip.muted === true } catch {}
+        try { video.volume = phClamp(clip.volume == null ? 1 : clip.volume, 0, 1) } catch {}
         const speed = Number(clip.speed) > 0 ? Number(clip.speed) : 1
         const local = phClamp(time - (Number(clip.offset) || 0), 0, Math.max(0, Number(clip.duration) || 0))
         const mediaDuration = Number(clip.mediaDuration) || 0
@@ -3319,35 +3372,65 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         return () => { cancelled = true }
       }, [sessionId])
 
-      const pollActive = Boolean(project && isProjectBusy(project))
+      // Continuous real-time sync: poll the selected project every ~1.75s while mounted/visible,
+      // refresh the project list every ~4 polls, and auto-select the latest project created from chat.
       useEffect(() => {
-        if (!pollActive || !project || !project.id) return undefined
-        const projectId = project.id
+        if (!sessionId) return undefined
         let cancelled = false
         let timer = null
+        let ticks = 0
+        let polling = false
         async function tick() {
           if (cancelled) return
-          if (getInFlightRef.current) {
-            timer = setTimeout(tick, 2500)
+          if (polling) {
+            timer = setTimeout(tick, SYNC_POLL_MS)
             return
           }
-          getInFlightRef.current = true
+          if (typeof document !== 'undefined' && document && document.hidden) {
+            timer = setTimeout(tick, SYNC_POLL_MS)
+            return
+          }
+          polling = true
+          ticks += 1
           try {
-            const next = await api('video.project.get', { projectId })
-            if (!cancelled && projectRef.current && projectRef.current.id === projectId) applyProject(next)
-          } catch (pollError) {
-            if (!cancelled) setError('刷新项目失败：' + messageOf(pollError))
+            const currentId = projectRef.current && projectRef.current.id ? projectRef.current.id : ''
+            if (currentId && !trimRef.current) {
+              try {
+                const next = await api('video.project.get', { projectId: currentId })
+                if (!cancelled && projectRef.current && projectRef.current.id === currentId) {
+                  applyProject(next)
+                  setSyncAt(phLocalClock())
+                  setSyncError('')
+                }
+              } catch (pollError) {
+                if (!cancelled) {
+                  const code = pollError && pollError.code ? String(pollError.code) : ''
+                  if (code === 'VIDEO_PROJECT_NOT_FOUND' || code === 'NOT_FOUND') {
+                    clearCurrentProjectState('当前视频项目已不存在（可能已被删除），已停止同步。')
+                    const list = await fetchProjectList(sessionId).catch(() => null)
+                    if (list && !cancelled) await autoSelectLatestIfNone(list)
+                  } else {
+                    setSyncError('同步失败：' + messageOf(pollError))
+                  }
+                }
+              }
+            }
+            const hasProject = Boolean(projectRef.current && projectRef.current.id)
+            if (!cancelled && (!hasProject || ticks === 1 || ticks % SYNC_LIST_EVERY === 0)) {
+              const list = await fetchProjectList(sessionId).catch(() => null)
+              if (list && !cancelled && !(projectRef.current && projectRef.current.id)) await autoSelectLatestIfNone(list)
+            }
           } finally {
-            getInFlightRef.current = false
-            if (!cancelled) timer = setTimeout(tick, 2500)
+            polling = false
+            if (!cancelled) timer = setTimeout(tick, SYNC_POLL_MS)
           }
         }
-        timer = setTimeout(tick, 2500)
+        timer = setTimeout(tick, SYNC_POLL_MS)
         return () => {
           cancelled = true
           if (timer) clearTimeout(timer)
         }
-      }, [pollActive, project && project.id])
+      }, [sessionId])
 
       useEffect(() => {
         if (!sessionId || !project || !project.id) return undefined
@@ -3384,6 +3467,19 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         setAudioEdits(nextAudio)
       }, [project && project.id, editRevision])
 
+      useEffect(() => {
+        const timeline = project && project.timeline ? project.timeline : null
+        const clips = timeline && Array.isArray(timeline.clips) ? timeline.clips : []
+        const nextClipAudio = {}
+        for (const clip of clips) {
+          nextClipAudio[clip.id] = {
+            volume: String(clip.volume == null ? 1 : clip.volume),
+            muted: clip.muted === true,
+          }
+        }
+        setClipAudioEdits(nextClipAudio)
+      }, [project && project.id, timelineSignature])
+
       async function run(label, fn) {
         if (busy) return
         setBusy(label)
@@ -3397,20 +3493,76 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         }
       }
 
+      async function fetchProjectList(sid) {
+        const rows = await api('video.projects.list', { sessionId: sid || sessionId })
+        const list = Array.isArray(rows) ? rows : []
+        setProjects(list)
+        return list
+      }
+
+      async function autoSelectLatestIfNone(list) {
+        if (projectRef.current && projectRef.current.id) return false
+        const rows = Array.isArray(list) ? list : []
+        if (!rows.length) return false
+        try {
+          const full = await api('video.project.get', { projectId: rows[0].id })
+          if (projectRef.current && projectRef.current.id) return false
+          applyProject(full, { force: true })
+          setClipPreview(null)
+          setShowNew(false)
+          setSyncAt(phLocalClock())
+          setSyncError('')
+          return true
+        } catch {
+          return false
+        }
+      }
+
+      function clearCurrentProjectState(message) {
+        projectRef.current = null
+        setProject(null)
+        draftRef.current = null
+        draftDirtyRef.current = false
+        draftProjectRef.current = ''
+        setDraft(null)
+        setDraftDirty(false)
+        setClipPreview(null)
+        setRebuildDuration('')
+        setCharRefEdits({})
+        setNewCharName('')
+        setNewCharRefMediaId('')
+        setImageReferenceMediaId('')
+        setPlaying(false)
+        playingRef.current = false
+        if (rafRef.current != null) {
+          phCancelFrame(rafRef.current)
+          rafRef.current = null
+        }
+        pendingPlayRef.current = false
+        const video = videoRef.current
+        if (video) {
+          try { if (typeof video.pause === 'function') video.pause() } catch {}
+        }
+        pauseExternalAudio()
+        if (message) setNotice(message)
+      }
+
       async function refreshProject() {
         const current = projectRef.current
         if (!current || !current.id) return
-        if (getInFlightRef.current) return
-        getInFlightRef.current = true
         setBusy('refresh')
         setError('')
         try {
           const next = await api('video.project.get', { projectId: current.id })
-          if (projectRef.current && projectRef.current.id === current.id) applyProject(next)
+          if (projectRef.current && projectRef.current.id === current.id) {
+            applyProject(next)
+            setSyncAt(phLocalClock())
+            setSyncError('')
+          }
+          await fetchProjectList(sessionId).catch(() => {})
         } catch (refreshError) {
           setError(messageOf(refreshError))
         } finally {
-          getInFlightRef.current = false
           setBusy('')
         }
       }
@@ -3421,6 +3573,11 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
           const next = await api('video.project.get', { projectId: id })
           applyProject(next, { force: true })
           setClipPreview(null)
+          setRebuildDuration('')
+          setCharRefEdits({})
+          setNewCharName('')
+          setNewCharRefMediaId('')
+          setImageReferenceMediaId('')
         })
       }
 
@@ -3430,29 +3587,148 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         loadProject(id)
       }
 
+      async function chooseNewProjectFolder() {
+        if (!pickDirectory) {
+          setError('当前环境没有提供文件夹选择器，请直接在输入框填写项目文件夹路径。')
+          return
+        }
+        setBusy('pickProjectFolder')
+        setError('')
+        try {
+          const picked = await pickDirectory()
+          if (typeof picked === 'string' && picked.trim()) setNewFolder(picked.trim())
+        } catch (pickError) {
+          setError('选择文件夹失败：' + messageOf(pickError))
+        } finally {
+          setBusy('')
+        }
+      }
+
       async function createProject() {
+        const folder = newFolder.trim()
+        const targetRaw = newTargetDuration === '' || newTargetDuration == null ? NaN : Number(newTargetDuration)
+        if (newTargetDuration !== '' && (!Number.isFinite(targetRaw) || targetRaw < 4 || targetRaw > 900)) {
+          setError('目标总时长必须是 4–900 秒之间的数字（可留空使用默认）。')
+          return
+        }
         await run('create', async () => {
           setNotice('')
           const settings = status && status.settings ? status.settings : {}
-          const created = await api('video.project.create', {
+          const body = {
             sessionId,
             title: newTitle.trim(),
             sourceText: newSource,
             aspectRatio: newAspect || settings.videoDefaultAspect || '16:9',
             resolution: newResolution || settings.videoDefaultResolution || '1080p',
-          })
+          }
+          if (folder) body.folder = folder
+          if (Number.isFinite(targetRaw)) body.targetDuration = Math.round(targetRaw)
+          const created = await api('video.project.create', body)
           applyProject(created, { force: true })
           setShowNew(false)
           setNewTitle('')
           setNewSource('')
           setNewAspect('')
           setNewResolution('')
+          setNewFolder('')
+          setNewTargetDuration('')
           setClipPreview(null)
+          setSyncAt(phLocalClock())
+          setSyncError('')
+          setRebuildDuration('')
+          setCharRefEdits({})
+          setNewCharName('')
+          setNewCharRefMediaId('')
+          setImageReferenceMediaId('')
           setNotice('已创建新视频项目，并建立独立的项目文件夹。')
+          await fetchProjectList(sessionId).catch(() => {})
+        })
+      }
+
+      async function handleRebuildDuration() {
+        const current = projectRef.current
+        if (!current || !current.id) return
+        const shotTotal = Array.isArray(current.shots)
+          ? current.shots.reduce((sum, shot) => sum + (Number(shot.duration) || 0), 0)
+          : 0
+        const fallback = Number(current.targetDuration) || Math.round(shotTotal) || 30
+        const raw = rebuildDuration === '' || rebuildDuration == null ? fallback : Number(rebuildDuration)
+        if (!Number.isFinite(raw) || raw < 4 || raw > 900) {
+          setError('总时长必须是 4–900 秒之间的数字')
+          return
+        }
+        const targetDuration = Math.round(raw)
+        const ok = typeof window !== 'undefined' && window.confirm('按总时长 ' + targetDuration + ' 秒重新拆分镜头？\n会调整脚本的镜头数量与时长，并重置脚本确认与分镜图确认；未保存的脚本草稿修改会被覆盖。确定继续？')
+        if (!ok) return
+        await run('setDuration', async () => {
+          setNotice('')
+          const next = await api('video.project.setDuration', { projectId: current.id, targetDuration })
+          if (projectRef.current && projectRef.current.id === current.id) {
+            applyProject(next, { force: true })
+            setRebuildDuration('')
+            setImageReferenceMediaId('')
+          }
+          setNotice('已按总时长 ' + targetDuration + ' 秒重新拆分镜头；请检查脚本并重新确认脚本与分镜图。')
+        })
+      }
+
+      async function handleRenameProject(item) {
+        if (!item || !item.id) return
+        const currentTitle = item.title || ''
+        const input = typeof window !== 'undefined' && typeof window.prompt === 'function'
+          ? window.prompt('输入新的项目名称：', currentTitle)
+          : null
+        if (input === null || input === undefined) return
+        const title = String(input).trim()
+        if (!title) {
+          setError('项目名称不能为空')
+          return
+        }
+        if (title === currentTitle) return
+        await run('rename', async () => {
+          setNotice('')
+          const next = await api('video.project.rename', { projectId: item.id, title })
+          if (projectRef.current && projectRef.current.id === item.id) {
+            applyProject(next)
+            if (draftDirtyRef.current && draftRef.current) {
+              changeDraft(draftNow => Object.assign({}, draftNow, { title }))
+            }
+          }
+          await fetchProjectList(sessionId).catch(() => {})
+          setNotice('项目已重命名为“' + title + '”。')
+        })
+      }
+
+      async function handleDeleteProject(item) {
+        if (!item || !item.id) return
+        const label = item.title || item.id
+        const ok = typeof window !== 'undefined' && window.confirm('确认删除视频项目“' + label + '”？\n\n将同时删除项目文件夹中的全部内容（images / clips / audio / inputs / frames / renders / final 与脚本），删除后无法恢复！')
+        if (!ok) return
+        await run('delete', async () => {
+          setNotice('')
+          const deletedWasCurrent = Boolean(projectRef.current && projectRef.current.id === item.id)
+          await api('video.project.delete', { projectId: item.id, confirmDelete: true, deleteFiles: true })
+          let list = null
           try {
-            const rows = await api('video.projects.list', { sessionId })
-            if (Array.isArray(rows)) setProjects(rows)
-          } catch {}
+            list = await fetchProjectList(sessionId)
+          } catch {
+            list = null
+          }
+          const remaining = (Array.isArray(list) ? list : []).filter(row => row.id !== item.id)
+          if (list === null) setProjects(prev => (Array.isArray(prev) ? prev.filter(row => row.id !== item.id) : prev))
+          if (deletedWasCurrent) {
+            clearCurrentProjectState('')
+            if (remaining.length) {
+              try {
+                const full = await api('video.project.get', { projectId: remaining[0].id })
+                applyProject(full, { force: true })
+                setClipPreview(null)
+                setSyncAt(phLocalClock())
+                setSyncError('')
+              } catch {}
+            }
+          }
+          setNotice('已删除项目“' + label + '”及其项目文件夹。')
         })
       }
 
@@ -3485,6 +3761,158 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
 
       function removeCharacter(index) {
         changeDraft(current => Object.assign({}, current, { characters: (current.characters || []).filter((_, i) => i !== index) }))
+      }
+
+      function mergeServerCharacter(character) {
+        if (!character || !character.id) return
+        if (!draftDirtyRef.current) return
+        changeDraft(current => {
+          const list = Array.isArray(current.characters) ? current.characters.slice() : []
+          const index = list.findIndex(item => item && item.id === character.id)
+          const patch = {
+            name: character.name || (index >= 0 && list[index].name) || '新角色',
+            description: character.description != null ? character.description : (index >= 0 ? list[index].description || '' : ''),
+            wardrobe: character.wardrobe != null ? character.wardrobe : (index >= 0 ? list[index].wardrobe || '' : ''),
+            referenceMediaId: character.referenceMediaId || null,
+            referenceAssetId: character.referenceAssetId || null,
+            referenceStudioAssetId: character.referenceStudioAssetId || null,
+          }
+          if (index >= 0) list[index] = Object.assign({}, list[index], patch)
+          else list.push(Object.assign({ id: character.id }, patch))
+          return Object.assign({}, current, { characters: list })
+        })
+      }
+
+      async function handleSetCharacterReference(character) {
+        const current = projectRef.current
+        if (!current || !current.id || !character) return
+        const mediaId = charRefEdits[character.id] || ''
+        if (!mediaId) {
+          setError('请先为该角色选择一张项目图片素材（角色/上传）作为参考图。')
+          return
+        }
+        await run('addCharacter', async () => {
+          setNotice('')
+          const next = await api('video.project.addCharacter', {
+            projectId: current.id,
+            characterId: character.id,
+            name: character.name || '',
+            description: character.description || '',
+            wardrobe: character.wardrobe || '',
+            referenceMediaId: mediaId,
+          })
+          const serverCharacter = next && next.character
+            ? next.character
+            : (next && next.script && Array.isArray(next.script.characters) ? next.script.characters.find(item => item.id === character.id) : null)
+          if (projectRef.current && projectRef.current.id === current.id) {
+            if (next) applyProject(next)
+            if (draftDirtyRef.current) mergeServerCharacter(serverCharacter)
+            setCharRefEdits(prev => {
+              const copy = Object.assign({}, prev)
+              delete copy[character.id]
+              return copy
+            })
+          }
+          setNotice('已把所选图片设为角色“' + (character.name || character.id) + '”的参考图；脚本确认与分镜图确认已重置，请保存脚本并重新确认。')
+        })
+      }
+
+      async function handleAddCharacterWithRef() {
+        const current = projectRef.current
+        if (!current || !current.id) return
+        if (!draftRef.current) {
+          setError('项目还没有脚本，无法添加角色。')
+          return
+        }
+        const name = newCharName.trim() || '新角色'
+        const referenceMediaId = newCharRefMediaId || ''
+        const newCharacterId = 'char-' + Math.random().toString(36).slice(2, 8)
+        await run('addCharacter', async () => {
+          setNotice('')
+          const body = { projectId: current.id, characterId: newCharacterId, name, description: '', wardrobe: '' }
+          if (referenceMediaId) body.referenceMediaId = referenceMediaId
+          const next = await api('video.project.addCharacter', body)
+          const serverCharacter = next && next.character
+            ? next.character
+            : (next && next.script && Array.isArray(next.script.characters) ? next.script.characters.find(item => item.id === newCharacterId) || next.script.characters.find(item => item.name === name) : null)
+          if (projectRef.current && projectRef.current.id === current.id) {
+            if (next) applyProject(next)
+            if (draftDirtyRef.current) {
+              if (serverCharacter) mergeServerCharacter(serverCharacter)
+              else {
+                changeDraft(draftNow => Object.assign({}, draftNow, {
+                  characters: (draftNow.characters || []).concat([{
+                    id: newCharacterId,
+                    name,
+                    description: '',
+                    wardrobe: '',
+                    referenceMediaId: referenceMediaId || null,
+                  }]),
+                }))
+              }
+            }
+            setNewCharName('')
+            setNewCharRefMediaId('')
+          }
+          setNotice('已添加角色“' + name + '”' + (referenceMediaId ? '并绑定参考图' : '') + '；脚本确认与分镜图确认已重置，请保存脚本并重新确认。')
+        })
+      }
+
+      function setClipAudioEdit(clipId, key, value) {
+        setClipAudioEdits(prev => {
+          const current = prev[clipId] || {}
+          return Object.assign({}, prev, { [clipId]: Object.assign({}, current, { [key]: value }) })
+        })
+      }
+
+      function clipAudioValues(clip, overrides) {
+        const edits = overrides || clipAudioEdits[clip.id] || {}
+        const volumeRaw = edits.volume === '' || edits.volume == null
+          ? Number(clip.volume == null ? 1 : clip.volume)
+          : Number(edits.volume)
+        const volume = Number.isFinite(volumeRaw) ? Math.min(4, Math.max(0, volumeRaw)) : null
+        const muted = edits.muted === undefined ? clip.muted === true : edits.muted === true
+        return { volume, muted }
+      }
+
+      function commitClipAudio(clip, values) {
+        if (!clip || !clip.id) return
+        const volume = values && values.volume != null ? values.volume : null
+        if (volume === null) {
+          setError('原声音量必须是 0–4 之间的数字')
+          return
+        }
+        const muted = values.muted === true
+        const currentVolume = Number(clip.volume == null ? 1 : clip.volume)
+        const currentMuted = clip.muted === true
+        if (Math.abs(volume - currentVolume) < 1e-6 && muted === currentMuted) return
+        run('clipAudio', async () => {
+          setNotice('')
+          await runEdit([{ op: 'set_clip_audio', clipId: clip.id, volume, muted }], '已更新片段“' + (clip.title || clip.id) + '”的原声音量 / 静音设置（尚未渲染成片）。')
+        })
+      }
+
+      function handleClipAudioMuted(clip, checked) {
+        const edits = clipAudioEdits[clip.id] || {}
+        setClipAudioEdit(clip.id, 'muted', checked === true)
+        const merged = Object.assign({}, edits, { muted: checked === true })
+        commitClipAudio(clip, clipAudioValues(clip, merged))
+      }
+
+      function handleApplyClipAudio(clip) {
+        const values = clipAudioValues(clip)
+        if (values.volume === null) {
+          setError('原声音量必须是 0–4 之间的数字')
+          return
+        }
+        commitClipAudio(clip, values)
+      }
+
+      function handleClipAudioBlur(clip) {
+        if (!clip || busy) return
+        const values = clipAudioValues(clip)
+        if (values.volume === null) return
+        commitClipAudio(clip, values)
       }
 
       function updateScene(index, key, value) {
@@ -3641,6 +4069,8 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         const body = { projectId, wait: true }
         if (Array.isArray(shotIds) && shotIds.length) body.shotIds = shotIds
         if (force) body.force = true
+        body.useReference = useReferenceImages === true
+        if (useReferenceImages === true && imageReferenceMediaId) body.referenceMediaId = imageReferenceMediaId
         const started = await api('video.project.generateImages', body)
         applyProject(started)
         if (isProjectBusy(started)) {
@@ -3672,7 +4102,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
           setNotice('')
           const next = await api('video.project.approveImages', { projectId: projectRef.current.id, approved: approved === true })
           applyProject(next)
-          setNotice(approved ? '分镜图已确认。下一步：在“③ 视频片段（付费）”预估费用并生成视频。' : '已撤销分镜图确认。')
+          setNotice(approved ? '分镜图已确认。下一步：在“③ 视频片段（调用视频模型，按 new-api 计费）”预估费用并生成视频。' : '已撤销分镜图确认。')
         })
       }
 
@@ -3766,7 +4196,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
           } else if (!(value.items || []).some(item => item.action === 'generate')) {
             setNotice('预估完成：没有需要新生成的镜头（可能已就绪、生成中，或缺少模式所需素材）。')
           } else {
-            setNotice('预估完成：预计生成 ' + formatSeconds(value.totalDuration) + ' 秒，约 $' + Number(value.totalEstimatedCostUsd || 0).toFixed(2) + '。确认后才会创建付费任务。')
+            setNotice('预估完成：预计生成 ' + formatSeconds(value.totalDuration) + ' 秒，约 $' + Number(value.totalEstimatedCostUsd || 0).toFixed(2) + '（按每秒单价估算，实际以 new-api 账单为准；插件本身不收费）。确认后才会调用视频模型（按 new-api 计费）。' + PARALLEL_SHOTS_HINT)
           }
         })
       }
@@ -3796,14 +4226,15 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
           return
         }
         const cost = Number(preview.totalEstimatedCostUsd || 0).toFixed(2)
-        const ok = typeof window !== 'undefined' && window.confirm('确认生成付费视频片段？\n预计生成 ' + formatSeconds(preview.totalDuration) + ' 秒，约 $' + cost + '（按 $' + preview.pricePerSecond + '/秒估算，实际以 new-api 账单为准）。\n确认后会立即创建供应商任务；创建失败不会自动重试。')
+        const generateCount = (preview.items || []).filter(item => item.action === 'generate').length
+        const ok = typeof window !== 'undefined' && window.confirm('确认调用视频模型生成视频片段（会调用 new-api 并计费）？\n预计 ' + generateCount + ' 个镜头并行提交，合计 ' + formatSeconds(preview.totalDuration) + ' 秒，约 $' + cost + '（按 $' + preview.pricePerSecond + '/秒估算，实际以 new-api 账单为准；插件本身不收费）。\n确认后会立即创建供应商任务；创建失败不会自动重试。完成后在本机按时间线合并/渲染成片。')
         if (!ok) return
         await run('clips', async () => {
           setNotice('')
           const next = await api('video.project.generateClips', Object.assign({}, clipRequestParams(), { confirmPaid: true, wait: false }))
           applyProject(next)
           setClipPreview(null)
-          setNotice('已创建视频生成任务并开始轮询；可点击“等待全部完成”阻塞等待，或稍后刷新查看。')
+          setNotice('已调用视频模型并创建生成任务（按 new-api 计费）；多个镜头会并行提交，可点击“等待全部完成”或稍等自动同步查看进度，完成后在本机按时间线合并/渲染成片。')
         })
       }
 
@@ -3991,7 +4422,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         const model = voModel.trim() || settings.ttsModel || 'tts-1'
         const startRaw = Number(voStart === '' ? 0 : voStart)
         const start = Number.isFinite(startRaw) && startRaw >= 0 ? startRaw : 0
-        const ok = typeof window !== 'undefined' && window.confirm('确认生成配音？\n将调用 new-api 的 /audio/speech 接口（模型 ' + model + '，音色 ' + voice + '），该接口可能产生费用，实际以 new-api 账单为准。\n若服务不支持 TTS，可改为上传已有音频并加入音轨。')
+        const ok = typeof window !== 'undefined' && window.confirm('确认生成 TTS 配音（可选）？\n将调用 new-api 的 /audio/speech 接口（模型 ' + model + '，音色 ' + voice + '），费用由你配置的 new-api 账户产生，实际以 new-api 账单为准；插件本身不收费。\n视频片段自带原声会被保留，只有需要额外旁白/配音时才需要 TTS。\n若服务不支持 TTS，可改为上传已有音频并加入音轨。')
         if (!ok) return
         await run('voiceover', async () => {
           setNotice('')
@@ -4137,12 +4568,32 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         const characters = Array.isArray(draft.characters) ? draft.characters : []
         const scenes = Array.isArray(draft.scenes) ? draft.scenes : []
         const scriptApproved = Boolean(approvals.scriptAt)
+        const characterImages = mediaList.filter(item => item.kind === 'image' && (item.role === 'character' || item.role === 'upload'))
+        const totalShotDuration = shots.reduce((sum, shot) => sum + (Number(shot.duration) || 0), 0)
         return h('details', { className: 'phvid-card', open: !scriptApproved || draftDirty },
           h('summary', { className: 'phvid-summary' }, '① 脚本与分镜规划',
             scriptApproved ? h('span', { className: 'phvid-badge ok' }, '脚本已确认') : h('span', { className: 'phvid-badge warn' }, '待确认'),
             draftDirty ? h('span', { className: 'phvid-badge warn' }, '草稿未保存') : null,
           ),
           draftDirty ? h('div', { className: 'phvid-warn' }, '脚本草稿有未保存的修改；请先点击“保存脚本”。保存脚本或重新编译提示词会重置脚本与分镜图确认。') : null,
+          h('div', { className: 'phvid-duration-row' },
+            h('span', null, '当前镜头合计约 ' + formatSeconds(totalShotDuration) + ' 秒' + (currentProject.targetDuration ? ' · 目标总时长 ' + currentProject.targetDuration + ' 秒' : ' · 未设置目标总时长')),
+            h('span', { className: 'phvid-label' }, '按总时长重新拆分'),
+            h('input', {
+              className: 'phimg-input',
+              type: 'number',
+              min: 4,
+              max: 900,
+              step: 1,
+              value: rebuildDuration,
+              placeholder: String(currentProject.targetDuration || Math.round(totalShotDuration) || 30),
+              onChange: event => setRebuildDuration(event.target.value),
+              'aria-label': '重新拆分的目标总时长（秒，4-900）',
+              disabled: Boolean(busy),
+            }),
+            h('span', { className: 'phimg-muted' }, '秒（4–900）'),
+            h('button', { className: 'phimg-btn phimg-btn-sm', type: 'button', onClick: handleRebuildDuration, disabled: Boolean(busy), title: '按目标总时长重新拆分镜头数量与时长（会重置脚本与分镜图确认）' }, busy === 'setDuration' ? '拆分中…' : '按总时长重新拆分'),
+          ),
           h('div', { className: 'phvid-grid2' },
             vText('脚本标题', draft.title || '', value => setDraftProp('title', value)),
             vText('一句话梗概', draft.logline || '', value => setDraftProp('logline', value)),
@@ -4162,19 +4613,78 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
 
           h('div', { className: 'phvid-subhead' }, '角色（' + characters.length + '）'),
           characters.length
-            ? characters.map((character, index) => h('div', { key: character.id || ('char-' + index), className: 'phvid-scene' },
-              h('div', { className: 'phvid-scene-head' },
-                h('span', { className: 'phvid-h' }, '角色 ' + (index + 1) + (character.name ? ' · ' + character.name : '')),
-                h('button', { className: 'phimg-btn phimg-btn-sm phimg-btn-danger', type: 'button', onClick: () => removeCharacter(index), disabled: Boolean(busy) }, '移除角色'),
-              ),
-              vText('角色名', character.name || '', value => updateCharacter(index, 'name', value)),
-              vArea('角色描述', character.description || '', value => updateCharacter(index, 'description', value), { rows: 2 }),
-              vText('服装 / 造型', character.wardrobe || '', value => updateCharacter(index, 'wardrobe', value)),
-            ))
+            ? characters.map((character, index) => {
+              const refMedia = character.referenceMediaId ? mediaList.find(item => item.id === character.referenceMediaId) : null
+              const refUrl = refMedia ? (refMedia.url || ('/ph-image/video-file/' + currentProject.id + '/' + refMedia.id)) : ''
+              const pickedRef = charRefEdits[character.id] || ''
+              return h('div', { key: character.id || ('char-' + index), className: 'phvid-scene' },
+                h('div', { className: 'phvid-scene-head' },
+                  h('span', { className: 'phvid-h' }, '角色 ' + (index + 1) + (character.name ? ' · ' + character.name : '') + (character.id === 'char-main' ? '（主角）' : '')),
+                  h('button', { className: 'phimg-btn phimg-btn-sm phimg-btn-danger', type: 'button', onClick: () => removeCharacter(index), disabled: Boolean(busy) }, '移除角色'),
+                ),
+                h('div', { className: 'phvid-char-ref' },
+                  refUrl
+                    ? h('img', { className: 'phvid-char-refthumb', src: refUrl, alt: '角色 ' + (character.name || character.id) + ' 的参考图', loading: 'lazy' })
+                    : h('div', { className: 'phvid-char-refempty' }, '尚未绑定参考图'),
+                  h('div', { className: 'phvid-char-refbody' },
+                    h('div', { className: 'phimg-muted' }, refUrl
+                      ? '参考图：' + (refMedia.name || refMedia.id)
+                      : (character.referenceAssetId
+                        ? '尚未绑定参考图（已有图片素材引用 ' + character.referenceAssetId + '，可重新选择项目图片）'
+                        : '尚未绑定参考图')),
+                    h('div', { className: 'phvid-char-refrow' },
+                      h('select', {
+                        className: 'phimg-select',
+                        value: pickedRef,
+                        onChange: event => setCharRefEdits(prev => Object.assign({}, prev, { [character.id]: event.target.value })),
+                        'aria-label': '为角色 ' + (character.name || character.id) + ' 选择参考图图片素材',
+                        disabled: Boolean(busy) || !characterImages.length,
+                      },
+                        h('option', { value: '' }, characterImages.length ? '选择图片素材（角色/上传）…' : '暂无可选图片素材（请先上传）'),
+                        characterImages.map(item => h('option', { key: item.id, value: item.id }, (item.name || item.id) + ' · ' + item.id + (item.width ? ' · ' + item.width + '×' + item.height : ''))),
+                      ),
+                      h('button', {
+                        className: 'phimg-btn phimg-btn-sm',
+                        type: 'button',
+                        onClick: () => handleSetCharacterReference(character),
+                        disabled: Boolean(busy) || !pickedRef,
+                        title: pickedRef ? '把所选图片素材绑定为该角色的参考图（会保存脚本并重置确认状态）' : '请先选择一张项目图片素材',
+                      }, busy === 'addCharacter' ? '保存中…' : '设为角色参考图'),
+                    ),
+                  ),
+                ),
+                vText('角色名', character.name || '', value => updateCharacter(index, 'name', value)),
+                vArea('角色描述', character.description || '', value => updateCharacter(index, 'description', value), { rows: 2 }),
+                vText('服装 / 造型', character.wardrobe || '', value => updateCharacter(index, 'wardrobe', value)),
+              )
+            })
             : h('p', { className: 'phimg-muted' }, '暂无角色；角色设定会写入分镜图与视频提示词。'),
           h('div', { className: 'phvid-row', style: { marginTop: '6px' } },
             h('button', { className: 'phimg-btn phimg-btn-sm', type: 'button', onClick: addCharacter, disabled: Boolean(busy) }, '添加角色'),
           ),
+          h('div', { className: 'phvid-addchar' },
+            h('input', {
+              className: 'phimg-input',
+              value: newCharName,
+              onChange: event => setNewCharName(event.target.value),
+              placeholder: '新角色名称（默认：新角色）',
+              'aria-label': '新角色名称',
+              spellCheck: false,
+              disabled: Boolean(busy),
+            }),
+            h('select', {
+              className: 'phimg-select',
+              value: newCharRefMediaId,
+              onChange: event => setNewCharRefMediaId(event.target.value),
+              'aria-label': '新角色的参考图图片素材',
+              disabled: Boolean(busy) || !characterImages.length,
+            },
+              h('option', { value: '' }, characterImages.length ? '参考图（可选，角色/上传图片）…' : '暂无可选参考图'),
+              characterImages.map(item => h('option', { key: item.id, value: item.id }, (item.name || item.id) + ' · ' + item.id)),
+            ),
+            h('button', { className: 'phimg-btn phimg-btn-sm', type: 'button', onClick: handleAddCharacterWithRef, disabled: Boolean(busy) || !draft }, busy === 'addCharacter' ? '保存中…' : '添加角色并绑定参考图'),
+          ),
+          h('div', { className: 'phvid-footer-note' }, '“添加角色”只加入本地草稿；“设为角色参考图”/“添加角色并绑定参考图”会立即调用 video.project.addCharacter 写入项目（含角色名、描述、造型与参考图），并重置脚本与分镜图确认，请随后保存脚本。'),
 
           h('div', { className: 'phvid-subhead' }, '场景与镜头（' + scenes.length + ' 个场景）'),
           scenes.map((scene, sceneIndex) => renderSceneEditor(scene, sceneIndex)),
@@ -4198,6 +4708,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         const url = shotImageUrl(currentProject, shot)
         const ready = image.status === 'ready' && !image.stale
         const bad = image.status === 'failed' || image.status === 'cancelled' || image.status === 'unknown'
+        const refMedia = image.referenceMediaId ? mediaList.find(item => item.id === image.referenceMediaId) : null
         return h('div', { key: shot.id, className: 'phvid-shot-card' },
           h('div', { className: 'phvid-row between' },
             h('div', null,
@@ -4210,6 +4721,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
           image.stale ? h('div', { className: 'phvid-warn' }, '已过期：脚本/提示词已修改，请重生成该镜头后才能用于视频生成。') : null,
           image.error ? h('div', { className: 'phvid-warn error' }, '图片任务错误：' + image.error) : null,
           image.mediaId && !image.assetId ? h('div', { className: 'phimg-muted' }, '分镜图来源：上传素材 ' + image.mediaId) : null,
+          image.referenceMediaId ? h('div', { className: 'phimg-muted' }, '生成时使用的参考源：' + (refMedia ? (refMedia.name || refMedia.id) + ' · ' : '') + image.referenceMediaId) : null,
           h('div', { className: 'phvid-row', style: { marginTop: '6px' } },
             h('button', { className: 'phimg-btn phimg-btn-sm', type: 'button', onClick: () => handleRegenerateShot(shot.id), disabled: Boolean(busy) || !approvals.scriptAt }, busy === 'images' ? '处理中…' : '重生成'),
           ),
@@ -4228,6 +4740,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
           return image.status !== 'ready' || image.stale || !(image.assetId || image.mediaId)
         }).map(shot => shot.id)
         if (pending.length) blockers.push('分镜图未就绪或已过期：' + pending.join('、'))
+        const referenceOptions = mediaList.filter(item => item.kind === 'image' && (item.role === 'character' || item.role === 'upload'))
         return h('details', { className: 'phvid-card', open: scriptApproved && !imagesApproved },
           h('summary', { className: 'phvid-summary' }, '② 分镜图',
             scriptApproved ? h('span', { className: 'phvid-badge ok' }, '脚本已确认') : h('span', { className: 'phvid-badge warn' }, '等待脚本确认'),
@@ -4238,10 +4751,34 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
             h('button', { className: 'phimg-btn', type: 'button', onClick: () => handleApproveImages(true), disabled: Boolean(busy) || imagesApproved || blockers.length > 0 }, '确认分镜图（用于视频生成）'),
             imagesApproved ? h('button', { className: 'phimg-btn phimg-btn-danger', type: 'button', onClick: () => handleApproveImages(false), disabled: Boolean(busy) }, '撤销分镜图确认') : null,
           ),
+          h('div', { className: 'phvid-clip-audio', style: { alignItems: 'flex-start' } },
+            h('label', { className: 'phvid-row' },
+              h('input', {
+                type: 'checkbox',
+                checked: useReferenceImages,
+                onChange: event => setUseReferenceImages(event.target.checked),
+                disabled: Boolean(busy),
+                'aria-label': '使用角色/参考图生成分镜',
+              }),
+              h('span', null, '使用角色/参考图生成分镜'),
+            ),
+            h('select', {
+              className: 'phimg-select',
+              value: imageReferenceMediaId,
+              onChange: event => setImageReferenceMediaId(event.target.value),
+              'aria-label': '本次分镜生成指定的参考图素材（可选）',
+              disabled: Boolean(busy) || !useReferenceImages,
+              style: { flex: '1', minWidth: '150px', width: 'auto' },
+            },
+              h('option', { value: '' }, '参考图：自动（使用角色已绑定的参考图）'),
+              referenceOptions.map(item => h('option', { key: item.id, value: item.id }, '指定参考图：' + (item.name || item.id) + ' · ' + item.id)),
+            ),
+          ),
+          h('div', { className: 'phvid-footer-note' }, '勾选“使用角色/参考图生成分镜”后，参考图会通过图片编辑/生成流程用于创建或精修每个镜头的分镜关键帧；每张分镜图会记录 image.referenceMediaId 表示所使用的参考源。也可在上方为本次批次指定一张项目图片素材；取消勾选则按纯文本提示词生成。'),
           blockers.length ? h('div', { className: 'phvid-warn' }, '确认分镜图前需解决：' + blockers.join('；')) : null,
           draftDirty ? h('div', { className: 'phvid-warn' }, '脚本草稿有未保存修改，请先保存脚本后再生成或确认分镜图。') : null,
           !scriptApproved ? h('div', { className: 'phvid-footer-note' }, '请先在“① 脚本与分镜规划”保存并确认脚本。') : null,
-          h('div', { className: 'phvid-footer-note' }, '“生成分镜图”会调用图片模型，可能产生图片费用；仅提交尚未就绪或已过期的镜头，“重生成”会强制重做该镜头。可用下方“项目素材”上传图片并设为分镜图。'),
+          h('div', { className: 'phvid-footer-note' }, '“生成分镜图”会调用你配置的 new-api 图片模型（费用由 new-api 账户产生，实际以 new-api 账单为准，插件本身不收费）；仅提交尚未就绪或已过期的镜头，“重生成”会强制重做该镜头。可用下方“项目素材”上传图片并设为分镜图。'),
           h('div', { className: 'phvid-list' },
             shots.length ? shots.map(shot => renderStoryboardShot(shot)) : h('p', { className: 'phimg-muted' }, '脚本里没有镜头。'),
           ),
@@ -4332,13 +4869,14 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         const preview = clipPreview
         const blockedByPreview = Boolean(preview && ((preview.blockers && preview.blockers.length) || !(preview.items || []).some(item => item.action === 'generate')))
         return h('details', { className: 'phvid-card', open: imagesApproved || stageKey === 'clips_in_progress' || stageKey === 'clips_ready' },
-          h('summary', { className: 'phvid-summary' }, '③ 视频片段（付费）',
+          h('summary', { className: 'phvid-summary' }, '③ 视频片段（调用视频模型，按 new-api 计费）',
             (!scriptApproved || !imagesApproved) ? h('span', { className: 'phvid-badge warn' }, '需先确认脚本与分镜图') : h('span', { className: 'phvid-badge ok' }, '可生成'),
-            h('span', { className: 'phimg-muted' }, '付费接口，只有点击并确认后才会提交'),
+            h('span', { className: 'phimg-muted' }, '调用 new-api 视频模型，只有点击并确认后才会提交'),
           ),
           !scriptApproved || !imagesApproved
             ? h('div', { className: 'phvid-warn' }, '生成视频前需要先确认脚本和分镜图（当前阶段：' + videoStageLabel(stageKey) + '）。')
             : null,
+          h('div', { className: 'phvid-feehint' }, PLUGIN_FEE_HINT + ' ' + PARALLEL_SHOTS_HINT),
           vSelect('生成模式', clipMode, VIDEO_MODE_DEFS.map(item => [item[0], item[1]]), changeClipMode, { disabled: Boolean(busy) }),
           clipMode === 'first_last' ? vSelect('尾帧图片素材（kind=image）', lastFrameMediaId,
             [['', imageMedia.length ? '请选择图片素材…' : '暂无图片素材，请先在“项目素材”上传']].concat(imageMedia.map(item => [item.id, (item.name || item.id) + ' · ' + item.id])),
@@ -4348,12 +4886,13 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
             changeReferenceVideo, { disabled: Boolean(busy) }) : null,
           h('div', { className: 'phvid-row', style: { marginTop: '8px' } },
             h('button', { className: 'phimg-btn', type: 'button', onClick: handlePreviewClips, disabled: Boolean(busy) }, busy === 'preview' ? '预估中…' : '预估视频费用'),
-            h('button', { className: 'phimg-btn phimg-btn-primary', type: 'button', onClick: handleGenerateClips, disabled: Boolean(busy) || blockedByPreview, title: '会先确认费用，只有明确同意后才会创建付费任务' }, busy === 'clips' ? '提交中…' : '生成视频片段（付费）'),
+            h('button', { className: 'phimg-btn phimg-btn-primary', type: 'button', onClick: handleGenerateClips, disabled: Boolean(busy) || blockedByPreview, title: '会先显示费用预估并确认，只有明确同意后才会调用视频模型（按 new-api 计费）' }, busy === 'clips' ? '提交中…' : '生成视频片段（会调用 new-api 并计费）'),
             h('button', { className: 'phimg-btn', type: 'button', onClick: handleWaitClips, disabled: Boolean(busy) }, busy === 'waitClips' ? '等待中…' : '等待全部完成'),
             h('button', { className: 'phimg-btn', type: 'button', onClick: refreshProject, disabled: Boolean(busy) }, '刷新进度'),
           ),
           preview ? h('div', { className: 'phvid-scene' },
-            h('div', { className: 'phvid-h' }, '费用预估：约 $' + Number(preview.totalEstimatedCostUsd || 0).toFixed(2) + ' / 合计 ' + formatSeconds(preview.totalDuration) + ' 秒（$' + preview.pricePerSecond + '/秒）'),
+            h('div', { className: 'phvid-h' }, '费用预估（按 new-api 计费，实际以账单为准）：约 $' + Number(preview.totalEstimatedCostUsd || 0).toFixed(2) + ' / 合计 ' + formatSeconds(preview.totalDuration) + ' 秒（$' + preview.pricePerSecond + '/秒）'),
+            h('div', { className: 'phvid-footer-note' }, '多个镜头会并行提交生成，完成后在本机按时间线合并/渲染成片。'),
             preview.blockers && preview.blockers.length ? h('div', { className: 'phvid-warn error' }, '阻塞项：' + preview.blockers.join('；')) : null,
             (preview.items || []).map(item => h('div', { key: item.shotId, className: 'phvid-row between' },
               h('span', null, item.shotId + ' · ' + (item.title || '') + ' · ' + item.duration + ' 秒 · $' + Number(item.estimatedCostUsd || 0).toFixed(2)),
@@ -4488,6 +5027,73 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         )
       }
 
+      function renderClipAudioControls(clip) {
+        const hasAudio = clip.hasAudio === true
+        const edits = clipAudioEdits[clip.id] || {
+          volume: String(clip.volume == null ? 1 : clip.volume),
+          muted: clip.muted === true,
+        }
+        const volumeValue = edits.volume == null ? '' : String(edits.volume)
+        const mutedValue = edits.muted === true
+        return h('div', { className: 'phvid-clip-audio' },
+          h('span', { className: 'phvid-badge' + (hasAudio ? ' ok' : '') }, hasAudio ? '含原声' : '无原声'),
+          hasAudio ? [
+            h('label', { key: 'muted' },
+              h('input', {
+                type: 'checkbox',
+                checked: mutedValue,
+                onChange: event => handleClipAudioMuted(clip, event.target.checked),
+                disabled: Boolean(busy),
+                'aria-label': '片段“' + (clip.title || clip.id) + '”原声静音',
+              }),
+              '静音',
+            ),
+            h('label', { key: 'volume' },
+              '原声音量(0–4)',
+              h('input', {
+                className: 'phimg-input phvid-audio-volume',
+                type: 'number',
+                min: 0,
+                max: 4,
+                step: 0.05,
+                value: volumeValue,
+                onChange: event => setClipAudioEdit(clip.id, 'volume', event.target.value),
+                onBlur: () => handleClipAudioBlur(clip),
+                disabled: Boolean(busy),
+                'aria-label': '片段“' + (clip.title || clip.id) + '”原声音量（0-4）',
+              }),
+            ),
+            h('button', {
+              key: 'apply',
+              className: 'phimg-btn phimg-btn-sm',
+              type: 'button',
+              onClick: () => handleApplyClipAudio(clip),
+              disabled: Boolean(busy),
+              title: '保存该片段自带原声的音量与静音设置（不重新渲染成片）',
+            }, busy === 'clipAudio' ? '保存中…' : '应用原声'),
+          ] : h('span', { key: 'noaudio', className: 'phimg-muted' }, '该片段没有视频原声'),
+        )
+      }
+
+      function renderClipAudioBlock() {
+        if (!tlTimeline || !tlClips.length) return null
+        const editableIds = new Set(timelineClips.map(clip => clip.id))
+        const implicitClips = tlClips.filter(clip => !editableIds.has(clip.id))
+        if (!implicitClips.length) return null
+        return h('div', { className: 'phvid-block' },
+          h('div', { className: 'phvid-subhead' }, '片段原声（保留视频自带音频）'),
+          h('div', { className: 'phvid-list', style: { marginTop: '4px' } },
+            implicitClips.map((clip, index) => h('div', { key: 'clip-audio-' + clip.id, className: 'phvid-scene', style: { marginTop: '4px' } },
+              h('div', { className: 'phvid-row between' },
+                h('span', { className: 'phvid-h' }, (index + 1) + '. ' + (clip.title || clip.id)),
+                h('span', { className: 'phimg-muted' }, clip.id),
+              ),
+              renderClipAudioControls(clip),
+            )),
+          ),
+        )
+      }
+
       function renderTimelineBlock(clip, index, total) {
         const left = total > 0 ? (phClamp(clip.offset, 0, total) / total) * 100 : 0
         const width = total > 0 ? (Math.max(0, Number(clip.duration) || 0) / total) * 100 : 0
@@ -4527,7 +5133,12 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
                 ),
             clip.waveformUrl ? h('img', { className: 'phvid-tl-clip-wave', src: clip.waveformUrl, alt: '', draggable: false, loading: 'lazy' }) : null,
             thumbs.length ? h('span', { className: 'phvid-tl-clip-caption' }, (index + 1) + '. ' + (clip.title || clip.id) + (speed !== 1 ? ' · ' + speed + '×' : '')) : null,
-            clip.hasAudio ? h('span', { className: 'phvid-tl-clip-audio', title: '含音频' }, '♪') : null,
+            clip.hasAudio ? h('span', {
+              className: 'phvid-tl-clip-audio',
+              title: clip.muted === true
+                ? '含原声（已静音）'
+                : '含原声' + (Number(clip.volume != null ? clip.volume : 1) !== 1 ? ' · 音量 ' + formatSeconds(clip.volume) : ''),
+            }, clip.muted === true ? '原声静音' : '含原声') : null,
           ),
           selected ? h('button', {
             type: 'button',
@@ -4703,7 +5314,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
             tlSelectedClip
               ? [
                   h('div', { key: 'sel-title' }, h('strong', null, '已选片段 ' + (tlSelectedIndex + 1) + '：' + (tlSelectedClip.title || tlSelectedClip.id))),
-                  h('div', { key: 'sel-info' }, '输出 ' + phFormatClock(tlSelectedClip.offset, 2) + ' – ' + phFormatClock((Number(tlSelectedClip.offset) || 0) + (Number(tlSelectedClip.duration) || 0), 2) + '（时长 ' + formatSeconds(tlSelectedClip.duration) + ' 秒）· 素材 ' + formatSeconds(tlSelectedClip.sourceStart) + ' – ' + formatSeconds(tlSelectedClip.sourceEnd) + ' 秒 / 共 ' + formatSeconds(tlSelectedClip.mediaDuration) + ' 秒 · 速度 ' + (Number(tlSelectedClip.speed) || 1) + '×' + (tlSelectedClip.hasAudio ? ' · 含音频' : '')),
+                  h('div', { key: 'sel-info' }, '输出 ' + phFormatClock(tlSelectedClip.offset, 2) + ' – ' + phFormatClock((Number(tlSelectedClip.offset) || 0) + (Number(tlSelectedClip.duration) || 0), 2) + '（时长 ' + formatSeconds(tlSelectedClip.duration) + ' 秒）· 素材 ' + formatSeconds(tlSelectedClip.sourceStart) + ' – ' + formatSeconds(tlSelectedClip.sourceEnd) + ' 秒 / 共 ' + formatSeconds(tlSelectedClip.mediaDuration) + ' 秒 · 速度 ' + (Number(tlSelectedClip.speed) || 1) + '×' + (tlSelectedClip.hasAudio ? (tlSelectedClip.muted === true ? ' · 含原声（已静音）' : ' · 含原声' + (Number(tlSelectedClip.volume != null ? tlSelectedClip.volume : 1) !== 1 ? '（音量 ' + formatSeconds(tlSelectedClip.volume) + '）' : '')) : '')),
                   h('div', { key: 'sel-hint', className: 'phimg-muted' }, '拖动片段两侧手柄可裁剪（松手即保存；聚焦手柄后方向键 ±0.1 秒、Shift ±0.5 秒）；也可用下方数值表单精确设置。'),
                 ]
               : h('span', { className: 'phimg-muted' }, '未选中片段：点击时间线上的片段即可选中并定位播放头。'),
@@ -4753,9 +5364,17 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         }
         const media = mediaList.find(item => item.id === clip.mediaId) || null
         const url = clip.mediaId ? '/ph-image/video-file/' + currentProject.id + '/' + clip.mediaId : ''
+        const tlClip = tlClips.find(item => item.id === clip.id) || null
+        const audioClip = tlClip || {
+          id: clip.id,
+          title: clip.title || clip.id,
+          hasAudio: Boolean(media && media.hasAudio),
+          volume: clip.volume == null ? 1 : clip.volume,
+          muted: clip.muted === true,
+        }
         return h('div', { key: clip.id, className: 'phvid-clip' },
           h('div', { className: 'phvid-row between' },
-            h('span', { className: 'phvid-h' }, (index + 1) + '. ' + (clip.title || '片段')),
+            h('span', { className: 'phvid-h' }, (index + 1) + '. ' + (clip.title || '片段'), ' ', h('span', { className: 'phvid-badge' + (audioClip.hasAudio ? ' ok' : '') }, audioClip.hasAudio ? '含原声' : '无原声')),
             h('span', { className: 'phimg-muted' }, clip.id),
           ),
           h('div', { className: 'phimg-muted' }, 'mediaId：' + clip.mediaId + (clip.shotId ? ' · 镜头 ' + clip.shotId : '') + (media && media.duration ? ' · 素材时长 ' + formatSeconds(media.duration) + ' 秒' : '')),
@@ -4764,6 +5383,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
             vText('时长（秒，留空=完整）', edits.duration, value => setClipEdit(clip.id, 'duration', value), { type: 'number', min: 0.2, step: 0.1, placeholder: '留空=完整素材' }),
             vText('速度（0.25-4）', edits.speed, value => setClipEdit(clip.id, 'speed', value), { type: 'number', min: 0.25, max: 4, step: 0.05 }),
           ),
+          renderClipAudioControls(audioClip),
           h('div', { className: 'phvid-shot-actions' },
             h('button', { className: 'phimg-btn phimg-btn-sm', type: 'button', onClick: () => handleApplyClip(clip), disabled: Boolean(busy) }, '应用片段设置'),
             h('button', { className: 'phimg-btn phimg-btn-sm', type: 'button', onClick: () => handleMoveClip(clip.id, -1), disabled: Boolean(busy) || index === 0 }, '上移'),
@@ -4802,14 +5422,17 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         const subtitlesEnabled = Boolean(edit.subtitles && edit.subtitles.enabled)
         return h('details', { className: 'phvid-card', open: stageKey === 'clips_in_progress' || stageKey === 'clips_ready' || stageKey === 'rendered' },
           h('summary', { className: 'phvid-summary' }, '④ 剪辑、音轨与配音',
-            h('span', { className: 'phimg-muted' }, '时间线编辑与渲染在本地完成；生成视频与配音为付费接口'),
+            h('span', { className: 'phimg-muted' }, '时间线编辑与渲染在本机完成（FFmpeg 不额外收费）；视频模型与 TTS 由 new-api 计费'),
           ),
           h('div', { className: 'phvid-row' },
             h('button', { className: 'phimg-btn', type: 'button', onClick: handleResetTimeline, disabled: Boolean(busy) }, '从已生成片段重建时间线'),
             h('button', { className: 'phimg-btn phimg-btn-primary', type: 'button', onClick: handleRender, disabled: Boolean(busy) }, busy === 'render' ? '渲染中…' : '重新渲染成片'),
           ),
           h('div', { className: 'phvid-footer-note' }, '“从已生成片段重建时间线”会把已就绪的视频片段按脚本顺序重置时间线片段（覆盖当前片段顺序、裁剪与速度设置；音轨、转场与字幕设置保留）。“重新渲染成片”使用本机 FFmpeg，不产生视频接口费用。'),
+          h('div', { className: 'phvid-feehint' }, PLUGIN_FEE_HINT),
           renderTimelineEditor(),
+          h('div', { className: 'phvid-footer-note' }, NATIVE_AUDIO_HINT),
+          renderClipAudioBlock(),
           renderVfxPresetPanel(),
           h('div', { className: 'phvid-subhead' }, '片段数值设置（' + timelineClips.length + '）'),
           timelineClips.length
@@ -4845,7 +5468,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
           ),
           h('div', { className: 'phvid-block' },
             h('div', { className: 'phvid-subhead' }, '音轨（' + audioTracks.length + '）'),
-            audioTracks.length ? h('div', { className: 'phvid-list' }, audioTracks.map(track => renderAudioTrack(track))) : h('p', { className: 'phimg-muted' }, '暂无音轨。可用下方“生成配音”自动添加，或上传音频素材后加入音轨。'),
+            audioTracks.length ? h('div', { className: 'phvid-list' }, audioTracks.map(track => renderAudioTrack(track))) : h('p', { className: 'phimg-muted' }, '暂无音轨。可用下方“TTS 配音（可选）”自动添加，或上传音频素材后加入音轨。'),
             audioMedia.length ? h('div', { className: 'phvid-row', style: { marginTop: '6px' } },
               h('select', { className: 'phimg-select', value: addAudioMediaId, onChange: event => setAddAudioMediaId(event.target.value), 'aria-label': '选择要添加的音频素材', disabled: Boolean(busy) },
                 h('option', { value: '' }, '选择音频素材…'),
@@ -4854,8 +5477,9 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
               h('button', { className: 'phimg-btn phimg-btn-sm', type: 'button', onClick: handleAddAudio, disabled: Boolean(busy) || !addAudioMediaId }, '添加音轨'),
             ) : null,
           ),
-          h('div', { className: 'phvid-block' },
-            h('div', { className: 'phvid-subhead' }, '配音（付费 /audio/speech）'),
+          h('details', { className: 'phvid-tts' },
+            h('summary', null, 'TTS 配音（可选，调用 new-api /audio/speech）'),
+            h('div', { className: 'phvid-footer-note', style: { marginTop: '0' } }, NATIVE_AUDIO_HINT),
             vArea('配音文本', voText, setVoText, { rows: 4, placeholder: '输入要朗读的旁白或对白文本…' }),
             h('div', { className: 'phvid-grid3' },
               vText('TTS 模型', voModel, setVoModel, { placeholder: ttsModelDefault }),
@@ -4863,9 +5487,10 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
               vText('起始秒', voStart, setVoStart, { type: 'number', min: 0, step: 0.1 }),
             ),
             h('div', { className: 'phvid-row', style: { marginTop: '6px' } },
-              h('button', { className: 'phimg-btn', type: 'button', onClick: handleVoiceover, disabled: Boolean(busy) || !voText.trim() }, busy === 'voiceover' ? '配音生成中…' : '生成配音（付费）'),
+              h('button', { className: 'phimg-btn', type: 'button', onClick: handleVoiceover, disabled: Boolean(busy) || !voText.trim() }, busy === 'voiceover' ? '配音生成中…' : '生成 TTS 配音（会调用 new-api /audio/speech）'),
             ),
-            h('div', { className: 'phvid-footer-note' }, '生成配音会调用 new-api 的 /audio/speech（模型与音色留空时使用设置默认值 ' + ttsModelDefault + ' / ' + ttsVoiceDefault + '），可能产生费用；只有点击并确认后才会提交。若服务不支持 TTS，可上传已有音频并“添加音轨”。'),
+            h('div', { className: 'phvid-feehint' }, PLUGIN_FEE_HINT),
+            h('div', { className: 'phvid-footer-note' }, '这是可选项：视频片段自带原声会被保留，只有需要额外旁白/配音时才使用 TTS。生成配音会调用 new-api 的 /audio/speech（模型与音色留空时使用设置默认值 ' + ttsModelDefault + ' / ' + ttsVoiceDefault + '），只有点击并确认后才会提交；若服务不支持 TTS，可上传已有音频并“添加音轨”。'),
           ),
           h('div', { className: 'phvid-footer-note' }, '每次修改时间线后都需要点击“重新渲染成片”；新的成片会显示在最下方“⑤ 成片与输出”。'),
         )
@@ -4895,7 +5520,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
             latestRender.outputPath ? vReadonly('成片输出路径（可复制）', latestRender.outputPath, '') : null,
           ) : h('p', { className: 'phimg-muted' }, '尚未渲染成片。先完成脚本确认、分镜图确认、视频片段生成与时间线编辑，再点击“重新渲染成片”。'),
           vReadonly('项目文件夹（可复制）', currentProject.folder || '', '尚未建立项目文件夹'),
-          h('div', { className: 'phvid-footer-note' }, '成片保存在项目文件夹的 final 目录；上面的路径输入框可直接选中复制。'),
+          h('div', { className: 'phvid-footer-note' }, '项目素材与成片都保存在项目文件夹内：images（分镜图）、clips（视频片段）、audio（音频）、inputs（上传素材）、frames（缩略图/波形/抽帧）、renders 与 final（成片）；上面的路径输入框可直接选中复制。'),
         )
       }
 
@@ -4924,9 +5549,10 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
           }, (index < stageIndex ? '✓ ' : '') + item[1])),
         ),
         summary ? h('p', { className: 'phimg-muted', style: { marginTop: '6px' } },
-          '镜头 ' + (summary.shotCount || 0) + ' 个 · 分镜图就绪 ' + (summary.readyImages || 0) + ' · 视频片段就绪 ' + (summary.readyClips || 0) + ' · 总时长约 ' + formatSeconds(summary.totalDuration) + ' 秒 · 预计视频成本 $' + Number(summary.estimatedAllCostUsd || 0).toFixed(2) + '（$' + (summary.pricePerSecond || 0) + '/秒估算，不含分镜图与配音费用，实际以 new-api 账单为准）'
+          '镜头 ' + (summary.shotCount || 0) + ' 个 · 分镜图就绪 ' + (summary.readyImages || 0) + ' · 视频片段就绪 ' + (summary.readyClips || 0) + ' · 总时长约 ' + formatSeconds(summary.totalDuration) + ' 秒' + (currentProject.targetDuration ? ' · 目标总时长 ' + currentProject.targetDuration + ' 秒' : '') + ' · 预估视频模型费用 $' + Number(summary.estimatedAllCostUsd || 0).toFixed(2) + '（按 $' + (summary.pricePerSecond || 0) + '/秒估算，不含图片与 TTS 费用，实际以 new-api 账单为准；插件本身不收费）'
         ) : null,
         vReadonly('项目文件夹（可复制）', currentProject.folder || '', '尚未建立项目文件夹'),
+        h('div', { className: 'phvid-footer-note' }, '项目全部素材与成片都保存在该文件夹的 images / clips / audio / inputs / frames / renders / final 子目录中；设置里的全局“视频输出文件夹”只是默认上级目录。'),
         vReadonly('最新成片输出路径（可复制）', latestRender && latestRender.outputPath ? latestRender.outputPath : '', '尚未渲染成片'),
       ) : null
 
@@ -4935,18 +5561,23 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         h('div', { className: 'phvid-list', style: { marginTop: '6px' } },
           projects.map(item => {
             const active = Boolean(currentProject && item.id === currentProject.id)
-            return h('button', {
-              key: item.id,
-              type: 'button',
-              className: 'phvid-project-btn' + (active ? ' active' : ''),
-              onClick: () => requestLoadProject(item.id),
-              disabled: Boolean(busy) || active,
-              'aria-pressed': active,
-              title: item.folder || item.id,
-            },
-              h('span', { className: 'phvid-h' }, item.title || '未命名视频'),
-              h('span', { className: 'phimg-muted' }, videoStageLabel(item.stage) + ' · 镜头 ' + ((item.summary && item.summary.shotCount) || 0) + ' · ' + (item.updatedAt || '')),
-              h('span', { className: 'phvid-project-folder' }, item.folder || ''),
+            return h('div', { key: item.id, className: 'phvid-project-row' + (active ? ' active' : '') },
+              h('button', {
+                type: 'button',
+                className: 'phvid-project-btn' + (active ? ' active' : ''),
+                onClick: () => requestLoadProject(item.id),
+                disabled: Boolean(busy) || active,
+                'aria-pressed': active,
+                title: item.folder || item.id,
+              },
+                h('span', { className: 'phvid-h' }, item.title || '未命名视频'),
+                h('span', { className: 'phimg-muted' }, videoStageLabel(item.stage) + ' · 镜头 ' + ((item.summary && item.summary.shotCount) || 0) + ' · ' + (item.updatedAt || '')),
+                h('span', { className: 'phvid-project-folder' }, item.folder || ''),
+              ),
+              h('div', { className: 'phvid-project-row-actions' },
+                h('button', { className: 'phimg-btn phimg-btn-sm', type: 'button', onClick: () => handleRenameProject(item), disabled: Boolean(busy), title: '重命名项目', 'aria-label': '重命名项目 ' + (item.title || item.id) }, '重命名'),
+                h('button', { className: 'phimg-btn phimg-btn-sm phimg-btn-danger', type: 'button', onClick: () => handleDeleteProject(item), disabled: Boolean(busy), title: '删除项目及其项目文件夹', 'aria-label': '删除项目 ' + (item.title || item.id) }, '删除'),
+              ),
             )
           }),
         ),
@@ -4960,18 +5591,26 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
           vSelect('默认画幅', newAspect || newAspectDefault, aspectOptions.map(item => [item, item]), setNewAspect),
           vSelect('默认清晰度', newResolution || newResolutionDefault, resolutionOptions.map(item => [item, item]), setNewResolution),
         ),
+        h('div', { className: 'phvid-field' },
+          h('span', { className: 'phvid-label' }, '项目文件夹（可选，留空自动创建）'),
+          h('div', { className: 'phimg-pick-row' },
+            h('input', { className: 'phimg-input', value: newFolder, onChange: event => setNewFolder(event.target.value), placeholder: '留空则在设置中的全局视频输出文件夹下自动创建', spellCheck: false, 'aria-label': '项目文件夹（可选，留空自动创建）', disabled: Boolean(busy) }),
+            h('button', { className: 'phimg-btn', type: 'button', onClick: chooseNewProjectFolder, disabled: Boolean(busy) }, busy === 'pickProjectFolder' ? '选择中…' : '选择文件夹'),
+          ),
+        ),
+        vText('目标总时长（秒，4–900，可选）', newTargetDuration, setNewTargetDuration, { type: 'number', min: 4, max: 900, step: 1, placeholder: '留空则按文本自动估算（例如 30）' }),
         h('div', { className: 'phvid-row', style: { marginTop: '8px' } },
           h('button', { className: 'phimg-btn phimg-btn-primary', type: 'button', onClick: createProject, disabled: Boolean(busy) }, busy === 'create' ? '创建中…' : '创建项目'),
           h('button', { className: 'phimg-btn', type: 'button', onClick: () => setShowNew(false), disabled: Boolean(busy) }, '取消'),
         ),
-        h('div', { className: 'phvid-footer-note' }, '每个项目会在视频输出文件夹下建立独立文件夹（images / clips / audio / renders / final / inputs）；不会删除已有项目。'),
+        h('div', { className: 'phvid-footer-note' }, '项目文件夹留空时，会在设置里的全局视频输出文件夹下自动创建独立项目文件夹；也可以指定任意空文件夹。项目全部素材与成片都保存在项目文件夹的 images（分镜图）/ clips（视频片段）/ audio（音频）/ inputs（上传素材）/ frames（缩略图、波形、抽帧）/ renders / final（成片）子目录中；不会删除已有项目。'),
       ) : null
 
       const emptyState = !currentProject && !showNew ? h('div', { className: 'phvid-card' },
         h('div', { className: 'phvid-h' }, '还没有视频项目'),
-        h('p', { className: 'phimg-muted', style: { marginTop: '4px' } }, '点击“新建项目”，填写标题和故事/文案后生成结构化脚本草稿；随后依次确认脚本、生成分镜图、生成视频片段（付费）、剪辑配音，并本地渲染成片。'),
+        h('p', { className: 'phimg-muted', style: { marginTop: '4px' } }, '点击“新建项目”，填写标题和故事/文案后生成结构化脚本草稿；随后依次确认脚本、生成分镜图、生成视频片段（会调用视频模型并按 new-api 计费）、剪辑与原声/可选 TTS 配音，并在本机渲染成片。'),
         h('div', { className: 'phvid-row', style: { marginTop: '8px' } },
-          h('button', { className: 'phimg-btn phimg-btn-primary', type: 'button', onClick: () => { setShowNew(true); setNewTitle(''); setNewSource('') }, disabled: Boolean(busy) }, '新建项目'),
+          h('button', { className: 'phimg-btn phimg-btn-primary', type: 'button', onClick: () => { setShowNew(true); setNewTitle(''); setNewSource(''); setNewFolder(''); setNewTargetDuration('') }, disabled: Boolean(busy) }, '新建项目'),
         ),
       ) : null
 
@@ -4980,8 +5619,11 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         h('div', { className: 'phvid-head' },
           h('div', { className: 'phvid-title' }, '视频工坊', currentProject ? h('span', { className: 'phimg-muted' }, '· ' + (currentProject.title || currentProject.id)) : null),
           h('div', { className: 'phvid-row' },
+            currentProject ? (syncError
+              ? h('span', { className: 'phvid-sync error', role: 'status', title: '自动同步失败，将自动重试' }, syncError)
+              : h('span', { className: 'phvid-sync', role: 'status', title: '每 ~1.75 秒自动同步当前项目；每 4 次同步刷新一次项目列表' }, syncAt ? '已同步 ' + syncAt : '自动同步中…')) : null,
             currentProject ? h('button', { className: 'phimg-btn phimg-btn-sm', type: 'button', onClick: refreshProject, disabled: Boolean(busy) || uploading, title: '从服务器重新读取当前项目' }, busy === 'refresh' ? '刷新中…' : '刷新') : null,
-            h('button', { className: 'phimg-btn phimg-btn-sm', type: 'button', onClick: () => { setShowNew(true); setNewTitle(''); setNewSource(''); setNewAspect(''); setNewResolution('') }, disabled: Boolean(busy) }, '新建项目'),
+            h('button', { className: 'phimg-btn phimg-btn-sm', type: 'button', onClick: () => { setShowNew(true); setNewTitle(''); setNewSource(''); setNewAspect(''); setNewResolution(''); setNewFolder(''); setNewTargetDuration('') }, disabled: Boolean(busy) }, '新建项目'),
           ),
         ),
         h('div', { className: 'phvid-scroll' },

@@ -41,6 +41,7 @@ See [docs/DETAIL.md](docs/DETAIL.md) for behavior, limitations, and recovery det
 - `video_project` drives a staged project (new folder per project): editable novel-to-script draft, explicit approvals, storyboard images, cost-confirmed per-shot clip generation, timeline edits, TTS/uploaded voice-over, subtitles and FFmpeg rendering.
 - The video workbench includes a lightweight visual timeline: filmstrip thumbnails, audio waveforms, click/drag playhead, frame stepping, split at playhead, drag trim handles, PNG frame extraction, and a single-clip preview player. A full multi-track compositing preview is not claimed; transitions, mixed audio and burned subtitles are applied by FFmpeg at render time.
 - A built-in 30+ entry VFX and camera-language catalog (magic circle, sword aura, lightning, fire/ice/water, particles, explosions, camera moves) expands simple user wording into detailed senior-VFX prompts automatically; the workbench panel and `vfx_catalog` / `vfxPresets` parameters expose the cases explicitly.
+- Projects support custom folders, live workbench sync from chat edits, automatic main-character/reference-image binding, reference-driven storyboard image editing, long-video shot splitting with parallel clip generation, project rename/delete, and per-clip native-audio volume/mute controls; TTS is an optional extra voice-over track, not a requirement.
 
 ## Data
 

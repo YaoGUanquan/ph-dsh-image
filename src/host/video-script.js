@@ -67,6 +67,9 @@ function normalizeCharacter(raw) {
     name,
     description: text(raw.description, 1500),
     wardrobe: text(raw.wardrobe, 800),
+    referenceMediaId: text(raw.referenceMediaId, 120) || null,
+    referenceAssetId: text(raw.referenceAssetId, 120) || null,
+    referenceStudioAssetId: text(raw.referenceStudioAssetId, 120) || null,
   }
 }
 
@@ -318,7 +321,7 @@ function extractDialogue(beat) {
  * grouped into readable beats and turned into shots. It is intentionally editable
  * and gives the chat agent a solid structure to refine with its own language model.
  */
-export function autoScript({ title = '', sourceText = '', aspectRatio, resolution } = {}) {
+export function autoScript({ title = '', sourceText = '', aspectRatio, resolution, targetDuration } = {}) {
   const source = text(sourceText, 60000)
   const fallbackStyle = {
     ...(aspectRatio && ASPECT_RATIOS.includes(aspectRatio) ? { aspectRatio } : {}),
@@ -326,7 +329,8 @@ export function autoScript({ title = '', sourceText = '', aspectRatio, resolutio
   }
   const style = normalizeStyle(fallbackStyle)
   if (!source) {
-    return normalizeScript({ title: title || '未命名视频', logline: title || '', style, scenes: [] }, { title })
+    const empty = normalizeScript({ title: title || '未命名视频', logline: title || '', style, scenes: [] }, { title })
+    return targetDuration ? adaptScriptToTarget(empty, targetDuration) : empty
   }
   const paragraphs = source
     .split(/\n+/)
@@ -372,7 +376,7 @@ export function autoScript({ title = '', sourceText = '', aspectRatio, resolutio
     })
   })
   const logline = source.split(/\n+/)[0]?.slice(0, 180) || title
-  return normalizeScript({
+  const script = normalizeScript({
     title: title || '未命名视频',
     logline,
     style,
@@ -380,6 +384,105 @@ export function autoScript({ title = '', sourceText = '', aspectRatio, resolutio
     scenes,
     sourceText: source,
   }, { title })
+  return targetDuration ? adaptScriptToTarget(script, targetDuration) : script
+}
+
+function splitSummary(value) {
+  const chars = Array.from(String(value || '').trim())
+  if (chars.length < 2) return [String(value || '').trim(), '']
+  const mid = Math.floor(chars.length / 2)
+  const candidates = []
+  for (let i = Math.max(1, mid - 12); i <= Math.min(chars.length - 1, mid + 12); i++) {
+    if (/[，。；！？,.;!?\s]/.test(chars[i - 1])) candidates.push(i)
+  }
+  const cut = candidates.length ? candidates.sort((a, b) => Math.abs(a - mid) - Math.abs(b - mid))[0] : mid
+  return [chars.slice(0, cut).join('').trim(), chars.slice(cut).join('').trim()]
+}
+
+/**
+ * Re-plan a script to a requested total duration (seconds): split or merge
+ * shots until each can be 4..30s, then distribute the target duration evenly.
+ * Used for requests like “make a 15-second video” -> 3 x 5-second shots.
+ */
+export function adaptScriptToTarget(inputScript, targetDuration) {
+  const script = normalizeScript(inputScript, { title: inputScript?.title })
+  const targetRaw = Number(targetDuration)
+  if (!Number.isFinite(targetRaw)) return script
+  const target = Math.min(900, Math.max(4, Math.round(targetRaw)))
+  const desiredCount = Math.max(1, Math.min(30, Math.ceil(target / 6), Math.floor(target / 4)))
+  const style = normalizeStyle(script.style)
+  const firstScene = script.scenes[0] || { location: '', timeOfDay: '', summary: '' }
+  let shots = listShots(script).map(row => row.shot)
+  const seen = new Set(shots.map(shot => shot.id))
+  let index = shots.length
+  const rebuildShot = (raw) => normalizeShot(raw, { style, index: index++, seen })
+
+  while (shots.length < desiredCount) {
+    let longest = 0
+    for (let i = 1; i < shots.length; i++) {
+      if (Array.from(shots[i].summary || '').length > Array.from(shots[longest].summary || '').length) longest = i
+    }
+    const source = shots[longest]
+    const [firstPart, secondPart] = splitSummary(source.summary || source.subjectAction || source.title)
+    source.summary = firstPart || source.summary
+    source.subjectAction = firstPart || source.subjectAction
+    source.imagePrompt = ''
+    source.videoPrompt = ''
+    const second = rebuildShot({
+      id: newId('shot-'),
+      title: `${source.title || '镜头'}（续）`,
+      summary: secondPart || `${source.summary}（延续）`,
+      duration: 4,
+      shotSize: source.shotSize,
+      cameraMovement: source.cameraMovement,
+      lens: source.lens,
+      subjectAction: secondPart || source.subjectAction,
+      performance: source.performance,
+      lighting: source.lighting,
+      vfx: source.vfx,
+      sound: source.sound,
+      dialogue: '',
+      transition: source.transition,
+    })
+    shots.splice(longest + 1, 0, second)
+  }
+  while (shots.length > desiredCount) {
+    let pair = 0
+    let best = Infinity
+    for (let i = 0; i < shots.length - 1; i++) {
+      const length = Array.from(shots[i].summary || '').length + Array.from(shots[i + 1].summary || '').length
+      if (length < best) { best = length; pair = i }
+    }
+    const first = shots[pair]
+    const second = shots[pair + 1]
+    first.summary = `${first.summary} ${second.summary}`.trim()
+    first.subjectAction = `${first.subjectAction} ${second.subjectAction}`.trim()
+    first.dialogue = [first.dialogue, second.dialogue].filter(Boolean).join(' / ').slice(0, 1000)
+    first.imagePrompt = ''
+    first.videoPrompt = ''
+    shots.splice(pair + 1, 1)
+  }
+  const base = Math.floor(target / shots.length)
+  const remainder = target - base * shots.length
+  shots = shots.map((shot, i) => {
+    const raw = { ...shot, duration: base + (i < remainder ? 1 : 0), imagePrompt: '', videoPrompt: '' }
+    return normalizeShot(raw, { style, index: i, seen: new Set() })
+  })
+  return normalizeScript({
+    title: script.title,
+    logline: script.logline,
+    style: script.style,
+    characters: script.characters,
+    sourceText: script.sourceText,
+    scenes: [{
+      id: firstScene.id || 'scene-1',
+      title: firstScene.title || '分镜',
+      summary: firstScene.summary || script.logline,
+      location: firstScene.location || '',
+      timeOfDay: firstScene.timeOfDay || '',
+      shots,
+    }],
+  }, { title: script.title })
 }
 
 export function assertScriptShape(script) {
