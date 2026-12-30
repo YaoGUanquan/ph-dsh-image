@@ -338,6 +338,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
       const [update, setUpdate] = useState(null)
       const [updateChecked, setUpdateChecked] = useState(false)
       const [lastUpdate, setLastUpdate] = useState(null)
+      const [installed, setInstalled] = useState(null)
       const [confirmClear, setConfirmClear] = useState(false)
       const [confirmClearVideo, setConfirmClearVideo] = useState(false)
       const [saveStatus, setSaveStatus] = useState({ state: 'idle', message: '' })
@@ -357,6 +358,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
             setView(value.settings)
             setForm(initialForm)
             setLastUpdate(value.update || null)
+            setInstalled(value.installed || null)
             setVideoStatus(value.video && value.video.ffmpeg ? value.video.ffmpeg : null)
             setLoaded(true)
             if (value.settings.baseUrl && value.settings.keyConfigured) {
@@ -751,6 +753,8 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
           const value = await api('update.check')
           setUpdate(value)
           setUpdateChecked(true)
+          if (value && value.installed) setInstalled(value.installed)
+          if (value && value.lastUpdate) setLastUpdate(value.lastUpdate)
         })
       }
 
@@ -764,11 +768,18 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
           const result = await api('update.apply', { version, commit })
           setLastUpdate(result)
           setNotice({ kind: 'ok', text: (result.result && result.result.message) || '升级已提交。' })
+          try {
+            const fresh = await api('status')
+            if (fresh && fresh.installed) setInstalled(fresh.installed)
+            if (fresh && fresh.update) setLastUpdate(fresh.update)
+          } catch {}
         } catch (upgradeError) {
           setError(messageOf(upgradeError) + '\n升级过程中插件可能已被卸载重载；如果界面没有刷新，请重新打开设置查看版本。')
           try {
             const value = await api('update.state')
             if (value) setLastUpdate(value)
+            const fresh = await api('status')
+            if (fresh && fresh.installed) setInstalled(fresh.installed)
           } catch {}
         } finally {
           setBusy('')
@@ -802,6 +813,15 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
           : '仅保存在本机 DSH 凭据中；视频服务与图片服务同地址时可留空沿用图片密钥。')
       const videoModelInList = videoModels.includes(form.videoModel)
       const latest = update && update.latest ? update.latest : null
+      const installedInfo = installed && installed.installed ? installed : (update && update.installed && update.installed.installed ? update.installed : null)
+      const installedVersion = installedInfo && installedInfo.version ? String(installedInfo.version) : ''
+      const runningVersion = view.pluginVersion ? String(view.pluginVersion) : ''
+      const versionMismatch = Boolean(installedVersion && runningVersion && installedVersion !== runningVersion)
+      const installModeLabel = installedInfo && installedInfo.mode === 'git'
+        ? 'GitHub（固定提交）'
+        : installedInfo && installedInfo.mode === 'registry'
+          ? 'npm 源'
+          : (installedInfo && installedInfo.mode ? String(installedInfo.mode) : '检查后显示')
 
       function modelField(field, label, hint, placeholder) {
         const value = form[field] || ''
@@ -998,9 +1018,15 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         h('section', { className: 'phimg-card' },
           h('h3', null, '插件更新'),
           h('dl', { className: 'phimg-meta' },
-            h('dt', null, '插件版本'), h('dd', null, view.pluginVersion || '未知'),
+            h('dt', null, '插件版本'), h('dd', null,
+              installedVersion
+                ? (versionMismatch
+                    ? installedVersion + '（当前运行 ' + (runningVersion || '未知') + '，刷新页面或重启 DSH 后生效）'
+                    : installedVersion)
+                : (view.pluginVersion || '未知'),
+            ),
             h('dt', null, '当前 DSH'), h('dd', null, view.dshVersion || '未能识别'),
-            h('dt', null, '安装方式'), h('dd', null, update && update.installed && update.installed.mode ? update.installed.mode : '检查后显示'),
+            h('dt', null, '安装方式'), h('dd', null, installModeLabel),
           ),
           h('p', { className: 'phimg-muted', style: { marginTop: '8px' } }, '只更新这个插件，不更新 DSH。升级由 DSH 插件管理器执行；不会自动更新，也不会自动授予版本豁免或批准安装脚本。'),
           latest ? h('div', { style: { marginTop: '12px' } },
@@ -1013,13 +1039,13 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
             latest.notes ? h('div', { className: 'phimg-notes' }, latest.notes) : null,
             latest.pageUrl ? h('div', { style: { marginTop: '8px' } }, h('a', { className: 'phimg-link', href: latest.pageUrl, target: '_blank', rel: 'noreferrer' }, '查看发布页面')) : null,
           ) : (updateChecked && update ? h(Banner, { kind: 'warn', text: update.message || '没有可用更新信息。' }) : null),
-          update && update.reason && updateChecked ? h(Banner, { kind: 'warn', text: update.reason }) : null,
+          update && update.reason && updateChecked && (!latest || latest.newer) ? h(Banner, { kind: 'warn', text: update.reason }) : null,
           lastUpdate ? h(Banner, {
-            kind: lastUpdate.status === 'failed' ? 'error' : 'warn',
+            kind: lastUpdate.status === 'failed' ? 'error' : lastUpdate.status === 'applied' ? 'ok' : 'warn',
             text: '上次更新状态：' + lastUpdate.status + (lastUpdate.targetVersion ? ' → ' + lastUpdate.targetVersion : '') + (lastUpdate.result && lastUpdate.result.message ? '\n' + lastUpdate.result.message : ''),
           }) : null,
           h('div', { className: 'phimg-actions' },
-            h('button', { className: 'phimg-btn', type: 'button', onClick: checkUpdate, disabled: Boolean(busy) }, busy === 'check' ? '检查中…' : '检查更新'),
+            h('button', { className: 'phimg-btn', type: 'button', onClick: checkUpdate, disabled: Boolean(busy), title: '向 GitHub 查询最新发布；网络较慢时可能需要几十秒' }, busy === 'check' ? '检查中…' : '检查更新'),
             latest && latest.newer
               ? h('button', { className: 'phimg-btn phimg-btn-primary', type: 'button', onClick: applyUpdate, disabled: Boolean(busy) || !update.canUpdate }, busy === 'upgrade' ? '升级中…' : '升级到 ' + latest.version)
               : null,

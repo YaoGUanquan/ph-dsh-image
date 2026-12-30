@@ -56,6 +56,7 @@ function methodMap(studio, video, updates) {
     'status': async () => ({
       settings: await studio.settingsView(),
       update: await updates.lastState(),
+      installed: await updates.installed(),
       video: await video.status(),
     }),
     'settings.get': async () => studio.settingsView(),

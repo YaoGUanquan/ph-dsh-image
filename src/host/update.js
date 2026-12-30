@@ -104,15 +104,9 @@ export class UpdateManager {
 
   async init() {
     try {
-      const state = await readJson(this.paths.update, null)
-      if (state && state.status === 'pending') {
-        if (state.targetVersion === this.currentVersion) {
-          state.status = 'applied'
-          state.finishedAt = new Date().toISOString()
-          state.result = { application: 'applied', message: `已更新到 ${this.currentVersion}` }
-          await writeJsonAtomic(this.paths.update, state)
-        }
-      }
+      const state = await this.readState()
+      if (!state || typeof state !== 'object') return
+      await this.reconcileState(state)
     } catch {}
   }
 
@@ -125,11 +119,52 @@ export class UpdateManager {
   }
 
   async lastState() {
+    const state = await this.readState()
+    return await this.reconcileState(state)
+  }
+
+  async readState() {
     try {
       return await readJson(this.paths.update, null)
     } catch {
       return null
     }
+  }
+
+  // 用 DSH 插件管理器记录的已安装版本校正“上次更新状态”：
+  // 只要目标版本其实已经安装到位（例如在外部安装、或上次失败只是因为插件管理器提示已安装），
+  // 就把残留的 failed/pending 记录改成 applied，避免界面一直显示自相矛盾的失败提示。
+  async reconcileState(state) {
+    const current = state === undefined ? await this.readState() : state
+    if (!current || typeof current !== 'object') return current
+    if (current.status !== 'failed' && current.status !== 'pending') return current
+    const target = typeof current.targetVersion === 'string' ? current.targetVersion : ''
+    if (!parseSemver(target)) return current
+    let installedVersion
+    try {
+      installedVersion = await this.installedVersion()
+    } catch {
+      return current
+    }
+    if (compareSemver(target, installedVersion) > 0) return current
+    const next = {
+      ...current,
+      status: 'applied',
+      finishedAt: current.finishedAt || new Date().toISOString(),
+      result: {
+        ...(current.result && typeof current.result === 'object' ? current.result : {}),
+        application: 'applied',
+        message: `目标版本 ${target} 已安装（当前 ${installedVersion}），无需重复更新。`,
+      },
+    }
+    await writeJsonAtomic(this.paths.update, next).catch(() => {})
+    return next
+  }
+
+  async installedVersion() {
+    const state = await this.installed()
+    if (state && state.installed && typeof state.version === 'string' && parseSemver(state.version)) return state.version
+    return this.currentVersion
   }
 
   async installed() {
@@ -171,26 +206,42 @@ export class UpdateManager {
     }
     const manifest = fetched.manifest
     const state = await this.installed()
+    const installedVersion = state.installed && typeof state.version === 'string' && parseSemver(state.version)
+      ? state.version
+      : this.currentVersion
+    const runningVersion = this.currentVersion
+    const restartRequired = Boolean(state.installed && compareSemver(installedVersion, runningVersion) > 0)
     const dshKnown = Boolean(this.dshVersion && parseSemver(this.dshVersion))
     const dshTooOld = Boolean(dshKnown && manifest.minDsh && parseSemver(manifest.minDsh) && compareSemver(this.dshVersion, manifest.minDsh) < 0)
-    const newer = compareSemver(manifest.version, this.currentVersion) > 0
+    // 用 DSH 插件管理器里实际已安装的版本判断是否可更新，而不是插件启动时加载的版本；
+    // 否则外部安装/热更新后仍会显示“可升级”，并在真正升级时被插件管理器拒绝。
+    const newer = compareSemver(manifest.version, installedVersion) > 0
     const verified = dshKnown && manifest.testedDsh.includes(this.dshVersion)
     let reason = ''
     if (!state.installed) reason = state.reason || '当前找不到安装记录'
     else if (!state.canUpdate) reason = state.reason
     else if (dshTooOld) reason = `这个版本要求 DSH ${manifest.minDsh} 或更新版本，当前为 ${this.dshVersion || '未知'}`
-    else if (!newer) reason = '当前已是最新版本'
+    else if (!newer) {
+      reason = compareSemver(manifest.version, installedVersion) === 0
+        ? '当前已是最新版本'
+        : `当前已安装 ${installedVersion}，不低于最新发布 ${manifest.version}`
+    }
     const latest = {
       ...manifest,
       newer,
       verified,
       warning: dshKnown && !verified ? `当前 DSH ${this.dshVersion} 不在此版本的已验证列表内；仍可尝试更新，插件会尽量降级缺失的可选功能。` : '',
       pageUrl: fetched.pageUrl || `https://github.com/${REPOSITORY}/releases`,
+      installedVersion,
+      runningVersion,
     }
     this.lastCheck = latest
     return {
       latest,
       installed: state,
+      installedVersion,
+      runningVersion,
+      restartRequired,
       canUpdate: Boolean(state.installed && state.canUpdate && newer && !dshTooOld),
       reason,
       message: reason || (newer ? `发现新版本 ${manifest.version}` : '当前已是最新版本'),
@@ -201,9 +252,13 @@ export class UpdateManager {
     const result = await this.checkLatest()
     if (result.latest) {
       result.currentVersion = this.currentVersion
+      result.installedVersion = result.installedVersion || this.currentVersion
+      result.runningVersion = this.currentVersion
+      result.restartRequired = Boolean(result.restartRequired)
       result.dshVersion = this.dshVersion
       result.repository = REPOSITORY
     }
+    result.lastUpdate = await this.lastState()
     return result
   }
 
@@ -213,11 +268,31 @@ export class UpdateManager {
     }
     const checked = await this.checkLatest()
     if (!checked.latest) throw new ImageError('NO_RELEASE', checked.message || '没有可用发布')
-    if (!checked.canUpdate) throw new ImageError('NOT_UPDATABLE', checked.reason || '当前无法通过 DSH 自动更新')
     const latest = checked.latest
     if (latest.version !== input.version || latest.commit !== input.commit.toLowerCase()) {
       throw new ImageError('RELEASE_CHANGED', '发布信息与检查时不一致，请重新检查更新')
     }
+    const installedVersion = checked.installedVersion || checked.installed?.version || this.currentVersion
+    if (compareSemver(latest.version, installedVersion) <= 0) {
+      // 目标版本已经安装：不把请求交给插件管理器（它只会报“不是更新版本”），直接记录为已完成。
+      const already = {
+        status: 'applied',
+        fromVersion: this.currentVersion,
+        targetVersion: latest.version,
+        targetCommit: latest.commit,
+        startedAt: new Date().toISOString(),
+        finishedAt: new Date().toISOString(),
+        result: {
+          application: 'applied',
+          changed: false,
+          warnings: [],
+          message: `目标版本 ${latest.version} 已经安装（当前 ${installedVersion}），无需重复更新。`,
+        },
+      }
+      await writeJsonAtomic(this.paths.update, already)
+      return already
+    }
+    if (!checked.canUpdate) throw new ImageError('NOT_UPDATABLE', checked.reason || '当前无法通过 DSH 自动更新')
     const manager = this.manager()
     if (!manager) throw new ImageError('NO_PLUGIN_MANAGER', '当前 DSH 没有提供插件管理器')
     const intent = {
@@ -242,11 +317,30 @@ export class UpdateManager {
         throw new ImageError('NOT_UPDATABLE', checked.installed?.reason || '当前安装方式不支持自动更新')
       }
     } catch (error) {
+      const failureMessage = error instanceof Error ? error.message : String(error)
+      if (/not a version newer than the installed/i.test(failureMessage)) {
+        const nowInstalled = await this.installedVersion().catch(() => this.currentVersion)
+        if (compareSemver(latest.version, nowInstalled) <= 0) {
+          const applied = {
+            ...intent,
+            status: 'applied',
+            finishedAt: new Date().toISOString(),
+            result: {
+              application: 'applied',
+              changed: false,
+              warnings: [],
+              message: `目标版本 ${latest.version} 已经安装（当前 ${nowInstalled}），无需重复更新。`,
+            },
+          }
+          await writeJsonAtomic(this.paths.update, applied).catch(() => {})
+          return applied
+        }
+      }
       const failed = {
         ...intent,
         status: 'failed',
         finishedAt: new Date().toISOString(),
-        result: { application: 'failed', message: error instanceof Error ? error.message : String(error) },
+        result: { application: 'failed', message: failureMessage },
       }
       await writeJsonAtomic(this.paths.update, failed)
       throw error instanceof ImageError

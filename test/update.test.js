@@ -31,21 +31,22 @@ function fakeResponse(status, body) {
   }
 }
 
-async function makeManager(t, { update = 'git', updateBundle } = {}) {
+async function makeManager(t, { update = 'git', updateBundle, installedVersion = '0.1.0' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'phimg-update-'))
   t.after(() => fs.rm(dir, { recursive: true, force: true }))
   const calls = []
+  const state = { installedVersion }
   const ctx = {
     get(name) {
       if (name !== 'pluginManager') return undefined
       return {
         async listBundles() {
-          return [{ name: 'ph-dsh-image', update, version: '0.1.0', source: update === 'git' ? 'github:YaoGUanquan/ph-dsh-image#' + 'b'.repeat(40) : 'link:D:/codes/ph-dsh-image' }]
+          return [{ name: 'ph-dsh-image', update, version: state.installedVersion, source: update === 'git' ? 'github:YaoGUanquan/ph-dsh-image#' + 'b'.repeat(40) : 'link:D:/codes/ph-dsh-image' }]
         },
         async updateBundle(...args) {
           calls.push(args)
           if (updateBundle) return await updateBundle(...args)
-          return { from: '0.1.0', to: '0.2.0', step: 'install', result: { application: 'applied', changed: true, warnings: [] } }
+          return { from: state.installedVersion, to: '0.2.0', step: 'install', result: { application: 'applied', changed: true, warnings: [] } }
         },
       }
     },
@@ -56,7 +57,7 @@ async function makeManager(t, { update = 'git', updateBundle } = {}) {
     dshVersion: '0.3.0-rc.1',
   })
   await manager.init()
-  return { manager, dir, calls }
+  return { manager, dir, calls, state }
 }
 
 test('update check reads a release manifest and offers a pinned git update', async t => {
@@ -193,4 +194,97 @@ test('update check reports the underlying network cause when both GitHub paths f
   assert.match(checked.message, /检查更新失败/)
   assert.match(checked.message, /无法连接 GitHub/)
   assert.match(checked.message, /ECONNRESET|socket hang up/)
+})
+
+function manifestFetch(manifest = MANIFEST) {
+  return async url => {
+    if (isReleaseApi(url)) {
+      return fakeResponse(200, { html_url: 'https://github.com/YaoGUanquan/ph-dsh-image/releases/tag/v0.2.0', assets: [{ name: 'latest.json', browser_download_url: 'https://example.test/latest.json' }] })
+    }
+    return fakeResponse(200, manifest)
+  }
+}
+
+test('installed version already at the latest release: no update offered and apply is a no-op success', async t => {
+  const { manager, calls } = await makeManager(t, { installedVersion: '0.2.0' })
+  const realFetch = globalThis.fetch
+  t.after(() => { globalThis.fetch = realFetch })
+  globalThis.fetch = manifestFetch()
+  const checked = await manager.check()
+  assert.equal(checked.installedVersion, '0.2.0')
+  assert.equal(checked.runningVersion, '0.1.0')
+  assert.equal(checked.restartRequired, true)
+  assert.equal(checked.latest.newer, false)
+  assert.equal(checked.canUpdate, false)
+  assert.equal(checked.reason, '当前已是最新版本')
+  const result = await manager.apply({ version: '0.2.0', commit: COMMIT })
+  assert.equal(result.status, 'applied')
+  assert.equal(result.result.application, 'applied')
+  assert.equal(result.result.changed, false)
+  assert.match(result.result.message, /已经安装/)
+  assert.equal(calls.length, 0)
+  const state = JSON.parse(await fs.readFile(manager.paths.update, 'utf8'))
+  assert.equal(state.status, 'applied')
+})
+
+test('stale failed update record is reconciled when its target version is already installed', async t => {
+  const { manager, dir, state } = await makeManager(t)
+  const path = join(dir, 'update.json')
+  await fs.writeFile(path, JSON.stringify({
+    status: 'failed',
+    fromVersion: '0.1.0',
+    targetVersion: '0.2.0',
+    targetCommit: COMMIT,
+    startedAt: '2026-12-30T09:06:25.740Z',
+    finishedAt: '2026-12-30T09:06:25.746Z',
+    result: { application: 'failed', message: '0.2.0 is not a version newer than the installed 0.2.0' },
+  }))
+  // 未安装时保持真实的失败记录
+  const stillFailed = await manager.lastState()
+  assert.equal(stillFailed.status, 'failed')
+  // 目标版本实际已安装后自动更正为 applied
+  state.installedVersion = '0.2.0'
+  const reconciled = await manager.lastState()
+  assert.equal(reconciled.status, 'applied')
+  assert.equal(reconciled.result.application, 'applied')
+  assert.match(reconciled.result.message, /目标版本 0\.2\.0 已安装/)
+  const persisted = JSON.parse(await fs.readFile(path, 'utf8'))
+  assert.equal(persisted.status, 'applied')
+})
+
+test('plugin manager rejecting an already-installed target is recorded as applied instead of failed', async t => {
+  const { manager, calls, state } = await makeManager(t, {
+    installedVersion: '0.1.0',
+    updateBundle: async () => {
+      state.installedVersion = '0.2.0'
+      const error = new Error('0.2.0 is not a version newer than the installed 0.2.0')
+      error.code = 'invalid-spec'
+      throw error
+    },
+  })
+  const realFetch = globalThis.fetch
+  t.after(() => { globalThis.fetch = realFetch })
+  globalThis.fetch = manifestFetch()
+  const result = await manager.apply({ version: '0.2.0', commit: COMMIT })
+  assert.equal(calls.length, 1)
+  assert.equal(result.status, 'applied')
+  assert.match(result.result.message, /已经安装/)
+  const persisted = JSON.parse(await fs.readFile(manager.paths.update, 'utf8'))
+  assert.equal(persisted.status, 'applied')
+})
+
+test('a genuine update failure whose target is not installed stays failed', async t => {
+  const { manager } = await makeManager(t, {
+    installedVersion: '0.1.0',
+    updateBundle: async () => {
+      throw new Error('network reset while installing')
+    },
+  })
+  const realFetch = globalThis.fetch
+  t.after(() => { globalThis.fetch = realFetch })
+  globalThis.fetch = manifestFetch()
+  await assert.rejects(() => manager.apply({ version: '0.2.0', commit: COMMIT }), /升级失败/)
+  const persisted = JSON.parse(await fs.readFile(manager.paths.update, 'utf8'))
+  assert.equal(persisted.status, 'failed')
+  assert.match(persisted.result.message, /network reset/)
 })
