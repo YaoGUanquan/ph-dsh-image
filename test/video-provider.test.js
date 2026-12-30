@@ -1248,6 +1248,66 @@ test('synthesizeSpeech posts JSON and returns audio bytes', async () => {
   })
 })
 
+test('synthesizeSpeech forwards emotion instructions and speed only when given, and validates them', async () => {
+  const audio = Buffer.from('ID3STYLED')
+  await withServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'audio/mpeg' })
+    res.end(audio)
+  }, async ({ baseUrl, requests }) => {
+    const result = await synthesizeSpeech({
+      baseUrl,
+      apiKey: SECRET,
+      model: 'gpt-4o-mini-tts',
+      voice: 'nova',
+      input: '别丧啦！看我的——柔软魔法，登场！',
+      instructions: '  元气俏皮的少女音，兴奋上扬、尾音轻快  ',
+      speed: 1.15,
+    })
+    assert.deepEqual(result, audio)
+    assert.deepEqual(requests[0].json(), {
+      model: 'gpt-4o-mini-tts',
+      voice: 'nova',
+      input: '别丧啦！看我的——柔软魔法，登场！',
+      response_format: 'mp3',
+      speed: 1.15,
+      instructions: '元气俏皮的少女音，兴奋上扬、尾音轻快',
+    })
+    await synthesizeSpeech({ baseUrl, apiKey: SECRET, input: '只有语气', instructions: '疲惫、低声、语速慢' })
+    assert.equal('speed' in requests[1].json(), false)
+    assert.equal(requests[1].json().instructions, '疲惫、低声、语速慢')
+  })
+
+  let fetchCalls = 0
+  const noFetch = async () => {
+    fetchCalls++
+    throw new Error('must not be called')
+  }
+  for (const speed of [0, 0.1, 4.5, 'fast']) {
+    const error = await captureError(() => synthesizeSpeech({
+      baseUrl: 'https://api.example.com', apiKey: SECRET, input: 'hi', speed, fetchImpl: noFetch,
+    }))
+    assert.equal(error.code, 'INVALID_VIDEO_PARAMS')
+    assert.match(error.message, /speed/)
+  }
+  const longError = await captureError(() => synthesizeSpeech({
+    baseUrl: 'https://api.example.com', apiKey: SECRET, input: 'hi', instructions: 'x'.repeat(1201), fetchImpl: noFetch,
+  }))
+  assert.equal(longError.code, 'INVALID_VIDEO_PARAMS')
+  assert.match(longError.message, /instructions/)
+  assert.equal(fetchCalls, 0)
+
+  await withServer((req, res) => {
+    sendJson(res, 400, { error: { message: 'unknown field: instructions' } })
+  }, async ({ baseUrl }) => {
+    const error = await captureError(() => synthesizeSpeech({
+      baseUrl, apiKey: SECRET, input: 'hi', instructions: '元气俏皮', model: 'tts-1',
+    }))
+    assert.equal(error.code, 'PROVIDER_ERROR')
+    assert.match(error.message, /不支持.*instructions/)
+    assert.match(error.message, /gpt-4o-mini-tts/)
+  })
+})
+
 test('synthesizeSpeech validates input, maps errors, and redacts the API key', async () => {
   let fetchCalls = 0
   const invalidError = await captureError(() => synthesizeSpeech({

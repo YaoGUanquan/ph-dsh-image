@@ -731,6 +731,41 @@ test('timeline editing (trim, speed, transition, subtitles, reorder, audio updat
   assert.equal(extraVoice.project.edit.audioTracks.length, 2)
   assert.ok(extraVoice.trackId)
 
+  // 带角色、情绪说明与语速的配音会把 instructions/speed 转发给 /audio/speech 并记录到媒体的 tts 元数据。
+  const styledVoice = await videoStudio.generateVoiceover({
+    projectId,
+    text: '别丧啦！看我的——柔软魔法，登场！',
+    voice: 'nova',
+    model: 'gpt-4o-mini-tts',
+    speaker: '鲸鱼女仆',
+    instructions: '元气俏皮的少女音，兴奋上扬、尾音轻快',
+    speed: 1.15,
+    start: 0.5,
+    confirmPaid: true,
+  })
+  assert.equal(mock.state.speechCalls.length, speechBefore + 3)
+  assert.deepEqual(mock.state.speechCalls.at(-1).json, {
+    model: 'gpt-4o-mini-tts',
+    voice: 'nova',
+    input: '别丧啦！看我的——柔软魔法，登场！',
+    response_format: 'mp3',
+    speed: 1.15,
+    instructions: '元气俏皮的少女音，兴奋上扬、尾音轻快',
+  })
+  assert.equal(styledVoice.media.tts.model, 'gpt-4o-mini-tts')
+  assert.equal(styledVoice.media.tts.voice, 'nova')
+  assert.equal(styledVoice.media.tts.speaker, '鲸鱼女仆')
+  assert.equal(styledVoice.media.tts.instructions, '元气俏皮的少女音，兴奋上扬、尾音轻快')
+  assert.equal(styledVoice.media.tts.speed, 1.15)
+  const styledTrack = styledVoice.project.edit.audioTracks.find(track => track.id === styledVoice.trackId)
+  assert.equal(styledTrack.title, '鲸鱼女仆 · nova')
+  assert.equal(styledTrack.start, 0.5)
+  await expectImageError(
+    () => videoStudio.generateVoiceover({ projectId, text: '语速错误', speed: 9, confirmPaid: true }),
+    'INVALID_REQUEST',
+    /0\.25–4/,
+  )
+
   // Edit: trim + speed + fade transition + script subtitles + update voiceover + remove track + reorder, render:true.
   const edited = await videoStudio.editProject({
     projectId,
@@ -741,6 +776,7 @@ test('timeline editing (trim, speed, transition, subtitles, reorder, audio updat
       { op: 'set_subtitles', fromScript: true },
       { op: 'update_audio', trackId: voice.trackId, volume: 0.8, start: 0.1, fadeIn: 0.1, fadeOut: 0.2 },
       { op: 'remove_audio', trackId: extraVoice.trackId },
+      { op: 'remove_audio', trackId: styledVoice.trackId },
       { op: 'reorder_clips', clipIds: [secondClip.id, firstClip.id] },
     ],
     render: true,
@@ -761,6 +797,7 @@ test('timeline editing (trim, speed, transition, subtitles, reorder, audio updat
   assert.equal(project2.edit.subtitles.source, 'script')
   assert.equal(project2.edit.audioTracks.length, 1)
   assert.equal(project2.edit.audioTracks.some(track => track.id === extraVoice.trackId), false)
+  assert.equal(project2.edit.audioTracks.some(track => track.id === styledVoice.trackId), false)
   const updatedVoice = project2.edit.audioTracks.find(track => track.id === voice.trackId)
   assert.ok(updatedVoice)
   assert.equal(updatedVoice.kind, 'voiceover')

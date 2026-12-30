@@ -14,7 +14,7 @@
 | 项目默认位置（视频输出文件夹） | 每个新视频项目会在该文件夹下创建独立项目文件夹；普通单条生成也输出到这里。修改只影响之后新建的项目，已有项目可在设置里逐个移动。 |
 | 默认时长 / 画幅 / 清晰度 | 默认 6 秒、16:9、1080p；接口允许 4–30 秒整数。 |
 | 每秒单价 | 仅用于费用预估，默认 0.15 美元/秒；实际以 new-api 账单为准。 |
-| TTS 配音模型 / 音色 | 用于可选的 `/audio/speech` 配音，默认 `tts-1` / `alloy`。 |
+| TTS 配音模型 / 音色 | 用于可选的 `/audio/speech` 配音，默认 `tts-1` / `alloy`。需要按情绪/语气演绎（`instructions`）时改用支持该字段的模型，例如 `gpt-4o-mini-tts`；不同角色与旁白应使用不同音色。 |
 | FFmpeg / FFprobe 路径 | 留空使用随插件依赖分发的二进制；也可用环境变量 `PH_FFMPEG_PATH`、`PH_FFPROBE_PATH` 覆盖。若所用平台（例如部分 Apple Silicon 环境）没有对应的随包二进制，请填写本机已安装的 FFmpeg/FFprobe 可执行文件路径。 |
 
 注意：
@@ -185,7 +185,8 @@
 
 ### 配音
 
-- `voiceover` 调用 new-api 的 OpenAI 兼容 `POST /v1/audio/speech`（`model`、`voice`、`input`、`response_format:"mp3"`），保存到项目 `audio/` 并自动添加为 `voiceover` 音轨。该请求可能产生费用，必须显式传 `confirmPaid=true`；如果服务未开通 TTS 或模型/音色不存在，会返回上游错误并提示改用上传音频。
+- `voiceover` 调用 new-api 的 OpenAI 兼容 `POST /v1/audio/speech`（`model`、`voice`、`input`、`response_format:"mp3"`，可选 `instructions` 与 `speed`），保存到项目 `audio/` 并自动添加为 `voiceover` 音轨。该请求可能产生费用，必须显式传 `confirmPaid=true`；如果服务未开通 TTS 或模型/音色不存在，会返回上游错误并提示改用上传音频。
+- **旁白、不同角色必须有不同音色与情绪，避免全片一个语调**：按说话人/用途分别调用 `voiceover`（或分别在工作台生成），给每一段设置 `speaker`（如 `旁白` / `林夏` / `鲸鱼女仆`）、不同的 `voice`、`instructions` 情绪与语气说明（最多 1200 字）以及可选 `speed`（0.25–4）。示例：旁白用温柔亲切、略带微笑的讲解语气；疲惫的林夏用低声、慢速、带叹气；鲸鱼女仆用元气俏皮、兴奋上扬、尾音轻快的卡通少女音。同一角色的多句台词保持相同音色，但可按剧情变化情绪与语速。`instructions` 会原样放入 `/audio/speech` 的 `instructions` 字段，需要模型/中转支持（如 `gpt-4o-mini-tts`）；若上游返回 HTTP 400 并在提示中说明不支持 `instructions`，请改用支持该字段的模型，或移除 `instructions` 后仅靠不同音色与 `speed` 区分。
 - 也可以在工作台或 `upload_media` 上传已有 MP3/WAV/M4A 等音频，再用 `edit/add_audio` 作为配音、背景音乐或音效，支持起始时间、音量、循环与淡入淡出。
 - **TTS 是可选的附加音轨，不是视频生成的必需步骤**：视频片段可能自带对白/环境声，渲染管线默认保留并支持调音量/静音；只有需要额外旁白/配音时才调用 `/audio/speech`（产生额外的 new-api 费用）或上传音频。
 - 混音使用加性混合（保留视频原声），不会把原声和配音自动减半；请在必要时调整各音轨音量避免削波。

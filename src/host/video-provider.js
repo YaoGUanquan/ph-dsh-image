@@ -964,6 +964,8 @@ export async function synthesizeSpeech({
   model = 'tts-1',
   voice = 'alloy',
   input,
+  instructions,
+  speed,
   signal,
   timeoutMs = 120000,
   fetchImpl,
@@ -975,9 +977,22 @@ export async function synthesizeSpeech({
   if (!speechModel) invalid('model 不能为空')
   const speechVoice = voice === undefined || voice === null || voice === '' ? 'alloy' : String(voice).trim()
   if (!speechVoice) invalid('voice 不能为空')
+  const speechInstructions = typeof instructions === 'string' ? instructions.trim() : ''
+  if (speechInstructions.length > 1200) invalid('instructions 情绪/语气说明过长（最多 1200 字）')
+  let speechSpeed
+  if (speed !== undefined && speed !== null && speed !== '') {
+    speechSpeed = Number(speed)
+    if (!Number.isFinite(speechSpeed) || speechSpeed < 0.25 || speechSpeed > 4) {
+      invalid('speed 语速必须是 0.25–4 之间的数字')
+    }
+    speechSpeed = Math.round(speechSpeed * 100) / 100
+  }
 
   const url = `${root}/audio/speech`
-  const body = JSON.stringify({ model: speechModel, voice: speechVoice, input, response_format: 'mp3' })
+  const payload = { model: speechModel, voice: speechVoice, input, response_format: 'mp3' }
+  if (speechSpeed !== undefined) payload.speed = speechSpeed
+  if (speechInstructions) payload.instructions = speechInstructions
+  const body = JSON.stringify(payload)
   const fetchFn = resolveFetch(fetchImpl)
   const guard = networkSignal(signal, timeoutMs)
   try {
@@ -1002,7 +1017,11 @@ export async function synthesizeSpeech({
     if (!response.ok) {
       const raw = await readErrorBody(response)
       const detail = safeDetail(providerMessage(raw), key)
-      throw mappedHttpError(response.status, detail, '语音合成', { notFound: '找不到语音合成接口' })
+      const error = mappedHttpError(response.status, detail, '语音合成', { notFound: '找不到语音合成接口' })
+      if (speechInstructions && response.status === 400) {
+        error.message += '；当前 TTS 模型可能不支持情绪/语气说明 instructions，请改用支持 instructions 的模型（如 gpt-4o-mini-tts），或移除 instructions 后重试'
+      }
+      throw error
     }
     const contentType = String(response.headers.get('content-type') || '').toLowerCase()
     if (contentType.includes('json')) {

@@ -1081,10 +1081,10 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
             h('input', { className: 'phimg-input', type: 'number', min: 0.00001, max: 100, step: 0.01, value: form.videoPricePerSecond, onChange: setField('videoPricePerSecond'), onBlur: flushAutoSaveOnBlur, 'aria-label': '每秒单价（美元）' }),
           ),
           h('div', { className: 'phimg-grid' },
-            h(Field, { label: 'TTS 配音模型', hint: '用于 /audio/speech 配音，可留默认。' },
-              h('input', { className: 'phimg-input', value: form.ttsModel, onChange: setField('ttsModel'), onBlur: flushAutoSaveOnBlur, placeholder: 'tts-1', spellCheck: false, 'aria-label': 'TTS 配音模型' }),
+            h(Field, { label: 'TTS 配音模型', hint: '用于 /audio/speech 配音，可留默认。需要情绪/语气说明（instructions）时请使用支持该字段的模型，例如 gpt-4o-mini-tts。' },
+              h('input', { className: 'phimg-input', value: form.ttsModel, onChange: setField('ttsModel'), onBlur: flushAutoSaveOnBlur, placeholder: 'tts-1 或 gpt-4o-mini-tts', spellCheck: false, 'aria-label': 'TTS 配音模型' }),
             ),
-            h(Field, { label: 'TTS 音色', hint: '例如 alloy、echo、nova；取决于服务支持的音色。' },
+            h(Field, { label: 'TTS 音色', hint: '默认音色，例如 alloy、echo、nova、shimmer、coral；旁白与不同角色可在视频工坊的配音里分别选择不同音色与情绪。' },
               h('input', { className: 'phimg-input', value: form.ttsVoice, onChange: setField('ttsVoice'), onBlur: flushAutoSaveOnBlur, placeholder: 'alloy', spellCheck: false, 'aria-label': 'TTS 音色' }),
             ),
           ),
@@ -2529,6 +2529,9 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
       const [voText, setVoText] = useState('')
       const [voVoice, setVoVoice] = useState('')
       const [voModel, setVoModel] = useState('')
+      const [voSpeaker, setVoSpeaker] = useState('')
+      const [voInstructions, setVoInstructions] = useState('')
+      const [voSpeed, setVoSpeed] = useState('')
       const [voStart, setVoStart] = useState('0')
       const [replaceShotId, setReplaceShotId] = useState('')
       const [replaceMediaId, setReplaceMediaId] = useState('')
@@ -4606,9 +4609,16 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         const settings = status && status.settings ? status.settings : {}
         const voice = voVoice.trim() || settings.ttsVoice || 'alloy'
         const model = voModel.trim() || settings.ttsModel || 'tts-1'
+        const speaker = voSpeaker.trim()
+        const instructions = voInstructions.trim()
+        const speedRaw = voSpeed === '' ? null : Number(voSpeed)
+        if (speedRaw !== null && (!Number.isFinite(speedRaw) || speedRaw < 0.25 || speedRaw > 4)) {
+          setError('语速必须是 0.25–4 之间的数字（可留空使用默认语速）')
+          return
+        }
         const startRaw = Number(voStart === '' ? 0 : voStart)
         const start = Number.isFinite(startRaw) && startRaw >= 0 ? startRaw : 0
-        const ok = typeof window !== 'undefined' && window.confirm('确认生成 TTS 配音（可选）？\n将调用 new-api 的 /audio/speech 接口（模型 ' + model + '，音色 ' + voice + '），费用由你配置的 new-api 账户产生，实际以 new-api 账单为准；插件本身不收费。\n视频片段自带原声会被保留，只有需要额外旁白/配音时才需要 TTS。\n若服务不支持 TTS，可改为上传已有音频并加入音轨。')
+        const ok = typeof window !== 'undefined' && window.confirm('确认生成 TTS 配音（可选）？\n将调用 new-api 的 /audio/speech 接口（模型 ' + model + '，音色 ' + voice + (speaker ? '，角色 ' + speaker : '') + (instructions ? '，情绪/语气：' + instructions : '') + (speedRaw !== null ? '，语速 ' + speedRaw : '') + '），费用由你配置的 new-api 账户产生，实际以 new-api 账单为准；插件本身不收费。\n视频片段自带原声会被保留，只有需要额外旁白/配音时才需要 TTS；旁白和不同角色建议使用不同音色与情绪说明。\n若服务不支持 TTS 或 instructions，可改用支持该字段的模型（如 gpt-4o-mini-tts），或上传已有音频并加入音轨。')
         if (!ok) return
         await run('voiceover', async () => {
           setNotice('')
@@ -4618,6 +4628,9 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
             voice,
             model,
             start,
+            ...(speaker ? { speaker } : {}),
+            ...(instructions ? { instructions } : {}),
+            ...(speedRaw !== null ? { speed: speedRaw } : {}),
             confirmPaid: true,
           })
           if (result && result.project) applyProject(result.project)
@@ -5725,13 +5738,18 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
             h('div', { className: 'phvid-grid3' },
               vText('TTS 模型', voModel, setVoModel, { placeholder: ttsModelDefault }),
               vText('TTS 音色', voVoice, setVoVoice, { placeholder: ttsVoiceDefault }),
+              vText('配音角色 / 用途（可选）', voSpeaker, setVoSpeaker, { placeholder: '旁白 / 林夏 / 鲸鱼女仆' }),
+            ),
+            vArea('情绪 / 语气说明（可选）', voInstructions, setVoInstructions, { rows: 2, placeholder: '例如：元气俏皮的少女音，兴奋上扬、尾音轻快；或 温柔治愈的旁白，语速稍慢、带微笑（需要支持 instructions 的模型，如 gpt-4o-mini-tts）' }),
+            h('div', { className: 'phvid-grid2' },
+              vText('语速（可选 0.25–4）', voSpeed, setVoSpeed, { type: 'number', min: 0.25, max: 4, step: 0.05, placeholder: '留空默认' }),
               vText('起始秒', voStart, setVoStart, { type: 'number', min: 0, step: 0.1 }),
             ),
             h('div', { className: 'phvid-row', style: { marginTop: '6px' } },
               h('button', { className: 'phimg-btn', type: 'button', onClick: handleVoiceover, disabled: Boolean(busy) || !voText.trim() }, busy === 'voiceover' ? '配音生成中…' : '生成 TTS 配音（会调用 new-api /audio/speech）'),
             ),
             h('div', { className: 'phvid-feehint' }, PLUGIN_FEE_HINT),
-            h('div', { className: 'phvid-footer-note' }, '这是可选项：视频片段自带原声会被保留，只有需要额外旁白/配音时才使用 TTS。生成配音会调用 new-api 的 /audio/speech（模型与音色留空时使用设置默认值 ' + ttsModelDefault + ' / ' + ttsVoiceDefault + '），只有点击并确认后才会提交；若服务不支持 TTS，可上传已有音频并“添加音轨”。'),
+            h('div', { className: 'phvid-footer-note' }, '这是可选项：视频片段自带原声会被保留，只有需要额外旁白/配音时才使用 TTS。生成配音会调用 new-api 的 /audio/speech（模型与音色留空时使用设置默认值 ' + ttsModelDefault + ' / ' + ttsVoiceDefault + '），只有点击并确认后才会提交。旁白和不同角色建议分别输入不同音色、配音角色、情绪/语气说明与语速（例如疲惫的林夏：语速稍慢、轻声叹气；鲸鱼女仆：元气俏皮、兴奋上扬；旁白：温柔治愈、亲切带货）；情绪/语气说明作为 instructions 发送，需要 models 支持（如 gpt-4o-mini-tts）。若服务不支持 TTS 或 instructions，可改用支持该字段的模型，或上传已有音频并“添加音轨”。'),
           ),
           h('div', { className: 'phvid-footer-note' }, '每次修改时间线后都需要点击“重新渲染成片”；新的成片会显示在最下方“⑤ 成片与输出”。'),
         )

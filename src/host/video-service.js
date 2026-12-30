@@ -2402,6 +2402,16 @@ export class VideoStudio {
     const runtime = await this.resolveRuntime()
     const model = text(input.model, 200) || runtime.ttsModel
     const voice = text(input.voice, 80) || runtime.ttsVoice
+    const speaker = text(input.speaker ?? input.label, 80)
+    const instructions = text(input.instructions ?? input.emotion ?? input.style, 1200)
+    let speed
+    if (input.speed !== undefined && input.speed !== null && input.speed !== '') {
+      const rawSpeed = Number(input.speed)
+      if (!Number.isFinite(rawSpeed) || rawSpeed < 0.25 || rawSpeed > 4) {
+        fail('INVALID_REQUEST', '语速 speed 必须是 0.25–4 之间的数字')
+      }
+      speed = Math.round(rawSpeed * 100) / 100
+    }
     let buffer
     try {
       buffer = await synthesizeSpeech({
@@ -2410,6 +2420,8 @@ export class VideoStudio {
         model,
         voice,
         input: content,
+        instructions,
+        speed,
       })
     } catch (error) {
       if (error instanceof ImageError && error.code === 'CANCELLED') throw error
@@ -2443,13 +2455,19 @@ export class VideoStudio {
         width: 0,
         height: 0,
         createdAt: now(),
-        tts: { model, voice },
+        tts: {
+          model,
+          voice,
+          ...(speaker ? { speaker } : {}),
+          ...(instructions ? { instructions } : {}),
+          ...(speed !== undefined ? { speed } : {}),
+        },
       }
       const track = {
         id: newId('audio-'),
         mediaId: media.id,
         kind: 'voiceover',
-        title: `配音 ${voice}`,
+        title: speaker ? `${speaker} · ${voice}` : `配音 ${voice}`,
         start: num(input.start, 0, 0, 36000),
         volume: num(input.volume, 1, 0, 4),
         loop: false,
