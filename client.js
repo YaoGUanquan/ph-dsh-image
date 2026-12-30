@@ -3588,14 +3588,22 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
       async function loadProject(id) {
         await run('load', async () => {
           setNotice('')
+          stopPlayback()
+          setPlayhead(0)
+          setSelectedClipId('')
+          setTrimDrag(null)
           const next = await api('video.project.get', { projectId: id, sync: false })
           applyProject(next, { force: true })
+          setShowNew(false)
           setClipPreview(null)
+          clipPreviewSigRef.current = ''
           setRebuildDuration('')
           setCharRefEdits({})
           setNewCharName('')
           setNewCharRefMediaId('')
           setImageReferenceMediaId('')
+          setSyncAt(phLocalClock())
+          setSyncError('')
         })
       }
 
@@ -5603,6 +5611,9 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
                 h('span', { className: 'phvid-project-folder' }, item.folder || ''),
               ),
               h('div', { className: 'phvid-project-row-actions' },
+                active
+                  ? h('span', { className: 'phvid-badge ok', title: '这是当前项目；视频任务在后台继续，切换回来会自动同步' }, '继续执行中')
+                  : h('button', { className: 'phimg-btn phimg-btn-sm phimg-btn-primary', type: 'button', onClick: () => requestLoadProject(item.id), disabled: Boolean(busy), title: '切换到该项目并继续它的任务（不会取消其他项目已在后台运行的任务）' }, busy === 'load' ? '读取中…' : '继续执行'),
                 h('button', { className: 'phimg-btn phimg-btn-sm', type: 'button', onClick: () => handleRenameProject(item), disabled: Boolean(busy), title: '重命名项目', 'aria-label': '重命名项目 ' + (item.title || item.id) }, '重命名'),
                 h('button', { className: 'phimg-btn phimg-btn-sm phimg-btn-danger', type: 'button', onClick: () => handleDeleteProject(item), disabled: Boolean(busy), title: '删除项目及其项目文件夹', 'aria-label': '删除项目 ' + (item.title || item.id) }, '删除'),
               ),
