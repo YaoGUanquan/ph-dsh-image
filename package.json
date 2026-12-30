@@ -1,6 +1,6 @@
 {
   "name": "ph-dsh-image",
-  "version": "0.3.12",
+  "version": "0.3.13",
   "description": "Generate images and scripted multi-shot videos through a user-configured new-api service, edit and dub videos with bundled FFmpeg, and work from chat or the DSH sidebar.",
   "type": "module",
   "private": true,
