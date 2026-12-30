@@ -464,15 +464,21 @@ test('createVideoTask reports unknown outcome on network failure, timeout and mi
   assert.ok(networkError.message.includes('[redacted]'))
   assert.ok(!networkError.message.includes(SECRET))
 
-  const timeoutError = await captureError(() => createVideoTask({
-    baseUrl: 'https://api.example.com',
-    apiKey: SECRET,
-    payload: { prompt: 'x' },
-    timeoutMs: 25,
-    fetchImpl: (url, options) => new Promise((resolve, reject) => {
-      options.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
-    }),
-  }))
+  const keepAlive = setInterval(() => {}, 1000)
+  let timeoutError
+  try {
+    timeoutError = await captureError(() => createVideoTask({
+      baseUrl: 'https://api.example.com',
+      apiKey: SECRET,
+      payload: { prompt: 'x' },
+      timeoutMs: 25,
+      fetchImpl: (url, options) => new Promise((resolve, reject) => {
+        options.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+      }),
+    }))
+  } finally {
+    clearInterval(keepAlive)
+  }
   assert.equal(timeoutError.code, 'VIDEO_CREATE_UNKNOWN')
   assert.equal(timeoutError.status, 504)
   assert.match(timeoutError.message, /提交结果未知/)
@@ -674,19 +680,25 @@ test('getVideoTask reports a query failure (not generation failure) after retrie
   assert.equal(error.message, '查询暂时失败，请保留任务 ID 稍后继续查询')
 
   let timeoutCalls = 0
-  const timeoutError = await captureError(() => getVideoTask({
-    baseUrl: 'https://api.example.com',
-    apiKey: SECRET,
-    taskId: 't-timeout',
-    retryDelays: [],
-    timeoutMs: 20,
-    fetchImpl: (url, options) => {
-      timeoutCalls++
-      return new Promise((resolve, reject) => {
-        options.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
-      })
-    },
-  }))
+  const keepAlive = setInterval(() => {}, 1000)
+  let timeoutError
+  try {
+    timeoutError = await captureError(() => getVideoTask({
+      baseUrl: 'https://api.example.com',
+      apiKey: SECRET,
+      taskId: 't-timeout',
+      retryDelays: [],
+      timeoutMs: 20,
+      fetchImpl: (url, options) => {
+        timeoutCalls++
+        return new Promise((resolve, reject) => {
+          options.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+        })
+      },
+    }))
+  } finally {
+    clearInterval(keepAlive)
+  }
   assert.equal(timeoutCalls, 1)
   assert.equal(timeoutError.code, 'VIDEO_QUERY_FAILED')
 })
