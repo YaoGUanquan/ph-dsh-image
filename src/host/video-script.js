@@ -9,7 +9,7 @@ export const DEFAULT_STYLE = {
   film: '24fps 电影运动节奏，180° 快门运动模糊，细腻胶片颗粒',
   aspectRatio: '16:9',
   resolution: '1080p',
-  negative: '字幕、水印、logo、边框、分屏、多余肢体、面部漂移、画面闪烁、跳帧',
+  negative: '字幕、水印、标题条、顶部横幅、角标、镜号/集数标签、栏目包装、logo、边框、分屏、多余肢体、面部漂移、画面闪烁、跳帧',
   continuity: '保持角色外观、服装、道具、场景布局、光线方向和运动方向一致',
 }
 
@@ -339,7 +339,7 @@ export function compileImagePrompt(shot, script = {}, options = {}) {
   lines.push(`【光影与色彩】${shot.lighting || style.lighting}；${style.colorPalette}。`)
   lines.push(`【材质与特效定格】${shot.vfx || '空气微尘、轻微体积光与真实景深层次'}；材质反射、阴影接触点、粒子尺度和运动模糊方向符合真实物理。`)
   lines.push(`【整体风格】${style.visualStyle}；${style.film}；画面干净，主体清晰，层次明确。`)
-  lines.push(`【避免】${style.negative}；不要出现多格拼图、画中画、乱码文字或不存在的品牌标识。`)
+  lines.push(`【避免】${style.negative}；不要出现多格拼图、画中画、乱码文字、标题条、顶部横幅、角标、镜号或集数标签、栏目包装、片头片尾文字卡或不存在的品牌标识；画面内不要生成任何标题文案或说明文字。`)
   return applyConsistencyGuards(lines.join('\n'), { style, characters, scene })
 }
 
@@ -387,7 +387,7 @@ export function compileVideoPrompt(shot, script = {}, options = {}) {
   if (shot.sound) lines.push(`【声音设计】${shot.sound}。`)
   lines.push(`【电影质感】${style.visualStyle}；${style.film}。`)
   lines.push(`【连续性】${style.continuity}。避免主体漂移、服装变化、背景闪烁、跳帧、肢体穿模、物体凭空出现或消失；镜头运动平稳，透视和视差自然。`)
-  lines.push(`【输出约束】单镜头连续，不做秒切；画面必须保持真实、连续的运动，拒绝静态图片、幻灯片、定格照片、有声配图；无字幕、无水印、无 logo、无画框、无分屏、无界面元素；不要生成画面外文字。避免：${style.negative}。`)
+  lines.push(`【输出约束】单镜头连续，不做秒切；画面必须保持真实、连续的运动，拒绝静态图片、幻灯片、定格照片、有声配图；无字幕、无水印、无 logo、无画框、无分屏、无界面元素；不要生成任何画面内文字：禁止标题条、顶部横幅、角标、集数/镜号标签、频道名、栏目包装、片头片尾文字卡或乱码文字。避免：${style.negative}。`)
   return applyMotionGuard(applyConsistencyGuards(lines.join('\n'), { style, characters: charactersForShot(shot, script.characters), scene }))
 }
 

@@ -261,9 +261,15 @@ test('compilePromptsForScript recompiles prompts and compileVideoPrompt covers e
     assert.ok(prompt.includes(DEFAULT_STYLE.continuity))
     assert.ok(prompt.includes('【输出约束】'))
     assert.ok(prompt.includes('无字幕'))
+    assert.ok(prompt.includes('禁止标题条'))
+    assert.ok(prompt.includes('角标'))
+    assert.ok(prompt.includes('集数/镜号标签'))
     assert.ok(prompt.includes('【对白与口型】'), 'shot with dialogue must carry dialogue instruction')
     assert.equal(prompt.includes('undefined'), false)
   }
+  assert.ok(shot.imagePrompt.includes('标题条'))
+  assert.ok(shot.imagePrompt.includes('角标'))
+  assert.ok(shot.imagePrompt.includes('画面内不要生成任何标题文案'))
 
   // Reference mode only cites the materials it actually receives.
   const reference = compileVideoPrompt(shot, script, { mode: 'reference', hasReferenceVideo: true, imageCount: 1 })
