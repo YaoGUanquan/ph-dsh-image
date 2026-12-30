@@ -213,6 +213,12 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
 .phvid-tl-frametime{font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .phvid-tl-framelinks{display:flex;gap:8px;align-items:center}
 .phvid-tl-framelinks .phimg-link{font-size:10px}
+.phvid-modal{position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.82);display:flex;align-items:center;justify-content:center;padding:20px}
+.phvid-modal-card{max-width:min(1100px,96vw);max-height:92vh;display:flex;flex-direction:column;background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l2);border-radius:10px;overflow:hidden;box-shadow:0 18px 60px rgba(0,0,0,.45)}
+.phvid-modal-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border-bottom:1px solid var(--dsw-alias-border-l1)}
+.phvid-modal-title{font-size:13px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.phvid-modal-media{display:block;max-width:100%;max-height:calc(92vh - 120px);width:auto;height:auto;object-fit:contain;background:#000;margin:0 auto}
+.phvid-modal-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l1);font-size:11px;flex-wrap:wrap;word-break:break-all}
 .phvid-vfx{margin-top:10px;padding:8px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-base);min-width:0}
 .phvid-vfx-preview{margin-top:6px;padding:6px 8px;border-radius:6px;background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);font-size:11px;line-height:1.5;display:flex;flex-direction:column;gap:3px;min-width:0}
 .phvid-vfx-title{font-weight:600;color:var(--dsw-alias-label-primary);word-break:break-word}
@@ -366,6 +372,15 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         })()
         return () => { cancelled = true }
       }, [])
+
+      useEffect(() => {
+        if (!mediaViewer) return undefined
+        function onKeyDown(event) {
+          if (event && (event.key === 'Escape' || event.key === 'Esc')) setMediaViewer(null)
+        }
+        window.addEventListener('keydown', onKeyDown)
+        return () => window.removeEventListener('keydown', onKeyDown)
+      }, [mediaViewer])
 
       useEffect(() => {
         if (!loaded || !form) return undefined
@@ -2388,6 +2403,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
       const [referenceVideoMediaId, setReferenceVideoMediaId] = useState('')
       const [lastFrameMediaId, setLastFrameMediaId] = useState('')
       const [clipPreview, setClipPreview] = useState(null)
+      const [mediaViewer, setMediaViewer] = useState(null)
       const [clipEdits, setClipEdits] = useState({})
       const [addClipMediaId, setAddClipMediaId] = useState('')
       const [transitionType, setTransitionType] = useState('none')
@@ -4658,7 +4674,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
                 ),
                 h('div', { className: 'phvid-char-ref' },
                   refUrl
-                    ? h('img', { className: 'phvid-char-refthumb', src: refUrl, alt: '角色 ' + (character.name || character.id) + ' 的参考图', loading: 'lazy' })
+                    ? h('img', { className: 'phvid-char-refthumb', src: refUrl, alt: '角色 ' + (character.name || character.id) + ' 的参考图', loading: 'lazy', title: '点击查看大图', style: { cursor: 'zoom-in' }, onClick: () => setMediaViewer({ kind: 'image', url: refUrl, title: '角色参考图 · ' + (character.name || character.id) }) })
                     : h('div', { className: 'phvid-char-refempty' }, '尚未绑定参考图'),
                   h('div', { className: 'phvid-char-refbody' },
                     h('div', { className: 'phimg-muted' }, refUrl
@@ -4751,12 +4767,13 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
             ),
             h('span', { className: 'phvid-badge' + (ready ? ' ok' : bad ? ' error' : image.stale ? ' warn' : '') }, imageStatusLabel(image) + (image.stale ? ' · 已过期' : '')),
           ),
-          url ? h('img', { className: 'phvid-thumb', src: url, alt: '镜头 ' + shot.id + ' 的分镜图', loading: 'lazy' }) : null,
+          url ? h('img', { className: 'phvid-thumb', src: url, alt: '镜头 ' + shot.id + ' 的分镜图', loading: 'lazy', title: '点击查看大图', style: { cursor: 'zoom-in' }, onClick: () => setMediaViewer({ kind: 'image', url, title: '分镜图 · ' + shot.id + ' ' + (shot.title || '') }) }) : null,
           image.stale ? h('div', { className: 'phvid-warn' }, '已过期：脚本/提示词已修改，请重生成该镜头后才能用于视频生成。') : null,
           image.error ? h('div', { className: 'phvid-warn error' }, '图片任务错误：' + image.error) : null,
           image.mediaId && !image.assetId ? h('div', { className: 'phimg-muted' }, '分镜图来源：上传素材 ' + image.mediaId) : null,
           image.referenceMediaId ? h('div', { className: 'phimg-muted' }, '生成时使用的参考源：' + (refMedia ? (refMedia.name || refMedia.id) + ' · ' : '') + image.referenceMediaId) : null,
           h('div', { className: 'phvid-row', style: { marginTop: '6px' } },
+            url ? h('button', { className: 'phimg-btn phimg-btn-sm', type: 'button', onClick: () => setMediaViewer({ kind: 'image', url, title: '分镜图 · ' + shot.id + ' ' + (shot.title || '') }) }, '查看图片') : null,
             h('button', { className: 'phimg-btn phimg-btn-sm', type: 'button', onClick: () => handleRegenerateShot(shot.id), disabled: Boolean(busy) || !approvals.scriptAt }, busy === 'images' ? '处理中…' : '重生成'),
           ),
         )
@@ -4854,7 +4871,10 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
               mediaList.slice().reverse().map(item => h('div', { key: item.id, className: 'phvid-media' },
                 h('div', { className: 'phvid-row between' },
                   h('span', { className: 'phvid-h' }, item.kind + ' · ' + (item.name || item.id)),
-                  h('a', { className: 'phimg-link', href: item.url || ('/ph-image/video-file/' + currentProject.id + '/' + item.id), target: '_blank', rel: 'noreferrer' }, '打开'),
+                  h('button', { className: 'phimg-btn phimg-btn-sm', type: 'button', onClick: () => {
+                    const url = item.url || ('/ph-image/video-file/' + currentProject.id + '/' + item.id)
+                    setMediaViewer({ kind: item.kind === 'video' ? 'video' : item.kind === 'audio' ? 'audio' : 'image', url, title: item.kind + ' · ' + (item.name || item.id), download: item.name || '' })
+                  } }, '查看'),
                 ),
                 h('div', { className: 'phimg-muted' }, item.id + (item.role ? ' · ' + item.role : '') + (item.duration ? ' · ' + formatSeconds(item.duration) + ' 秒' : '') + (item.bytes ? ' · ' + formatBytes(item.bytes) : '')),
               )),
@@ -4891,7 +4911,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
           task && task.outcomeUnknown ? h('div', { className: 'phvid-warn error' }, '结果未知：供应商可能已受理并计费，请先检查供应商任务记录，不要直接重复提交。') : null,
           task && task.outputPath ? h('div', { className: 'phimg-muted' }, '输出：' + task.outputPath) : null,
           url ? h('div', { className: 'phvid-row', style: { marginTop: '4px' } },
-            h('a', { className: 'phimg-link', href: url, target: '_blank', rel: 'noreferrer' }, '在新标签页打开片段'),
+            h('button', { className: 'phimg-btn phimg-btn-sm', type: 'button', onClick: () => setMediaViewer({ kind: 'video', url, title: '视频片段 · ' + shot.id + ' ' + (shot.title || '') }) }, '查看片段'),
           ) : null,
         )
       }
@@ -5362,13 +5382,11 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
             ),
             tlFrames.length
               ? h('div', { className: 'phvid-tl-framegrid' }, tlFrames.slice(0, 12).map(frame => h('figure', { key: frame.id, className: 'phvid-tl-framecard' },
-                  h('a', { href: frame.url, target: '_blank', rel: 'noreferrer', title: '在新标签页打开原图' },
-                    h('img', { src: frame.url, alt: '抽取帧 ' + (frame.name || frame.id), loading: 'lazy' }),
-                  ),
+                  h('img', { src: frame.url, alt: '抽取帧 ' + (frame.name || frame.id), loading: 'lazy', title: '点击查看大图', style: { cursor: 'zoom-in' }, onClick: () => setMediaViewer({ kind: 'image', url: frame.url, title: '抽取帧 · 源 ' + formatSeconds(frame.sourceTime) + 's', download: frame.name || '' }) }),
                   h('figcaption', { className: 'phvid-tl-framecap' },
                     h('span', { className: 'phvid-tl-frametime', title: frame.name || frame.id }, '源 ' + formatSeconds(frame.sourceTime) + 's'),
                     h('span', { className: 'phvid-tl-framelinks' },
-                      h('a', { className: 'phimg-link', href: frame.url, target: '_blank', rel: 'noreferrer' }, '打开'),
+                      h('button', { className: 'phimg-btn phimg-btn-sm', type: 'button', onClick: () => setMediaViewer({ kind: 'image', url: frame.url, title: '抽取帧 · 源 ' + formatSeconds(frame.sourceTime) + 's', download: frame.name || '' }) }, '查看'),
                       h('a', { className: 'phimg-link', href: frame.url, download: frame.name || (frame.id + '.png') }, '下载'),
                     ),
                   ),
@@ -5425,7 +5443,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
             h('button', { className: 'phimg-btn phimg-btn-sm', type: 'button', onClick: () => handleMoveClip(clip.id, -1), disabled: Boolean(busy) || index === 0 }, '上移'),
             h('button', { className: 'phimg-btn phimg-btn-sm', type: 'button', onClick: () => handleMoveClip(clip.id, 1), disabled: Boolean(busy) || index >= total - 1 }, '下移'),
             h('button', { className: 'phimg-btn phimg-btn-sm phimg-btn-danger', type: 'button', onClick: () => handleRemoveClip(clip), disabled: Boolean(busy) }, '移除'),
-            url ? h('a', { className: 'phimg-link', href: url, target: '_blank', rel: 'noreferrer' }, '预览素材') : null,
+          url ? h('button', { className: 'phimg-btn phimg-btn-sm', type: 'button', onClick: () => setMediaViewer({ kind: 'video', url, title: '时间线素材 · ' + (clip.title || clip.id) }) }, '预览素材') : null,
           ),
         )
       }
@@ -5551,7 +5569,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
               h('dt', null, '生成时间'), h('dd', null, latestRender.createdAt || '未知'),
             ),
             latestRender.url ? h('div', { className: 'phvid-row', style: { marginTop: '6px' } },
-              h('a', { className: 'phimg-link', href: latestRender.url, target: '_blank', rel: 'noreferrer' }, '在新标签页打开成片'),
+              h('button', { className: 'phimg-btn phimg-btn-sm', type: 'button', onClick: () => setMediaViewer({ kind: 'video', url: latestRender.url, title: '成片 · ' + (currentProject.title || currentProject.id) }) }, '放大查看成片'),
             ) : null,
             latestRender.outputPath ? vReadonly('成片输出路径（可复制）', latestRender.outputPath, '') : null,
           ) : h('p', { className: 'phimg-muted' }, '尚未渲染成片。先完成脚本确认、分镜图确认、视频片段生成与时间线编辑，再点击“重新渲染成片”。'),
@@ -5681,6 +5699,29 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
           currentProject ? renderEditCard() : null,
           currentProject ? renderFinalCard() : null,
         ),
+        mediaViewer ? h('div', {
+          className: 'phvid-modal',
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': mediaViewer.title || '媒体预览',
+          onClick: event => { if (event.target === event.currentTarget) setMediaViewer(null) },
+        },
+          h('div', { className: 'phvid-modal-card' },
+            h('div', { className: 'phvid-modal-head' },
+              h('span', { className: 'phvid-modal-title' }, mediaViewer.title || '预览'),
+              h('button', { className: 'phimg-btn phimg-btn-sm', type: 'button', onClick: () => setMediaViewer(null), title: '关闭预览并返回视频工坊（Esc）' }, '关闭 / 返回'),
+            ),
+            mediaViewer.kind === 'video'
+              ? h('video', { className: 'phvid-modal-media', src: mediaViewer.url, controls: true, autoPlay: true, playsInline: true, 'aria-label': mediaViewer.title || '视频预览' })
+              : mediaViewer.kind === 'audio'
+                ? h('audio', { src: mediaViewer.url, controls: true, autoPlay: true, style: { width: '100%', padding: '16px' }, 'aria-label': mediaViewer.title || '音频预览' })
+                : h('img', { className: 'phvid-modal-media', src: mediaViewer.url, alt: mediaViewer.title || '图片预览' }),
+            h('div', { className: 'phvid-modal-foot' },
+              h('span', { className: 'phimg-muted' }, mediaViewer.url || ''),
+              h('a', { className: 'phimg-link', href: mediaViewer.url, download: mediaViewer.download || '' }, '下载文件'),
+            ),
+          ),
+        ) : null,
       )
     }
 
