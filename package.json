@@ -38,5 +38,9 @@
     "test": "node --test test/package.test.js test/service.test.js test/update.test.js test/util.test.js",
     "check": "node --check index.js && node --check client.js"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "@ffmpeg-installer/ffmpeg": "^1.1.0",
+    "@ffprobe-installer/ffprobe": "^2.1.2"
+  }
 }

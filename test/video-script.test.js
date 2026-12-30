@@ -1,0 +1,354 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  ASPECT_RATIOS,
+  DEFAULT_STYLE,
+  RESOLUTIONS,
+  assertScriptShape,
+  autoScript,
+  compileImagePrompt,
+  compilePromptsForScript,
+  compileVideoPrompt,
+  listShots,
+  normalizeScript,
+  normalizeStyle,
+} from '../src/host/video-script.js'
+import { ImageError } from '../src/host/util.js'
+
+const STORY = [
+  '清晨的森林里薄雾流动，林夏背着行囊穿过石桥，她望向远方的山顶。“我们一定要在天黑前赶到。”她轻声说。',
+  '黄昏时山顶忽然燃起大火，火焰映红天空，守卫大喊：“快撤！山体要崩塌了！”巨石滚落，尘土冲天。',
+].join('\n')
+
+function expectImageError(fn, code, pattern) {
+  let caught = null
+  try {
+    fn()
+  } catch (error) {
+    caught = error
+  }
+  assert.ok(caught, `expected ImageError ${code}`)
+  assert.ok(caught instanceof ImageError, `expected ImageError, got ${caught?.name}: ${caught?.message}`)
+  assert.equal(caught.code, code)
+  if (pattern) assert.match(caught.message, pattern)
+  return caught
+}
+
+test('autoScript splits a multi-paragraph Chinese story with dialogue into scenes, shots and compiled prompts', () => {
+  const script = autoScript({ title: '雾岭火线', sourceText: STORY })
+  assert.equal(script.title, '雾岭火线')
+  assert.equal(script.sourceText, STORY)
+  assert.equal(script.style.aspectRatio, '16:9')
+  assert.equal(script.style.resolution, '1080p')
+
+  assert.ok(script.scenes.length >= 2, `expected >=2 scenes, got ${script.scenes.length}`)
+  const rows = listShots(script)
+  assert.ok(rows.length >= 2, `expected >=2 shots, got ${rows.length}`)
+  assert.ok(script.scenes.every(scene => scene.shots.length >= 1))
+  assert.equal(new Set(rows.map(row => row.shot.id)).size, rows.length, 'shot ids must be unique')
+
+  for (const { shot } of rows) {
+    assert.ok(Number.isInteger(shot.duration), `duration must be integer, got ${shot.duration}`)
+    assert.ok(shot.duration >= 4 && shot.duration <= 30, `duration out of range: ${shot.duration}`)
+    assert.ok(shot.imagePrompt.length > 0)
+    assert.ok(shot.videoPrompt.length > 0)
+    // Cinematography + VFX vocabulary on every compiled shot.
+    assert.ok(shot.videoPrompt.includes('@Image1'), 'image_to_video prompt must reference @Image1')
+    assert.ok(shot.videoPrompt.includes('【镜头语言】'))
+    assert.ok(shot.videoPrompt.includes('【特效与粒子】'))
+    assert.ok(shot.videoPrompt.includes(shot.vfx), 'videoPrompt must embed the shot VFX description')
+    assert.ok(shot.videoPrompt.includes('无字幕'))
+    assert.ok(shot.videoPrompt.includes(DEFAULT_STYLE.continuity))
+    assert.ok(shot.imagePrompt.includes('电影分镜关键帧'))
+    assert.ok(shot.imagePrompt.includes('【镜头】'))
+    assert.ok(shot.imagePrompt.includes('【避免】'))
+    assert.ok(shot.imagePrompt.includes(DEFAULT_STYLE.negative))
+  }
+
+  // Dialogue is extracted from the quoted text, and removed from the visual action.
+  const [first, second] = rows.map(row => row.shot)
+  assert.equal(first.dialogue, '我们一定要在天黑前赶到。')
+  assert.equal(second.dialogue, '快撤！山体要崩塌了！')
+  assert.ok(first.summary.includes('“我们一定要在天黑前赶到。”'))
+  assert.ok(first.subjectAction.includes('林夏'))
+  assert.equal(first.subjectAction.includes('我们一定要在天黑前赶到'), false)
+  assert.ok(second.subjectAction.includes('巨石滚落'))
+  assert.equal(second.subjectAction.includes('快撤'), false)
+
+  // VFX vocabulary inferred from the story keywords.
+  assert.ok(first.vfx.includes('体积雾'), `unexpected vfx: ${first.vfx}`)
+  assert.ok(second.vfx.includes('火焰'), `unexpected vfx: ${second.vfx}`)
+  assert.ok(second.videoPrompt.includes(second.vfx))
+
+  // Scene metadata inferred from place / time words.
+  assert.equal(script.scenes[0].location, '森林')
+  assert.equal(script.scenes[0].timeOfDay, '清晨')
+  assert.equal(script.scenes[1].location, '山顶')
+  assert.equal(script.scenes[1].timeOfDay, '黄昏')
+
+  // Aspect ratio / resolution options flow into style and compiled prompts.
+  const vertical = autoScript({ title: '竖屏版', sourceText: STORY, aspectRatio: '9:16', resolution: '720p' })
+  assert.equal(vertical.style.aspectRatio, '9:16')
+  assert.equal(vertical.style.resolution, '720p')
+  assert.ok(listShots(vertical)[0].shot.imagePrompt.includes('9:16 画幅'))
+})
+
+test('normalizeScript preserves custom prompts, sanitizes ids, clamps durations and fills style defaults', () => {
+  const raw = {
+    title: '自定义脚本',
+    logline: '一段用于校验的故事',
+    sourceText: '原文保持不变',
+    style: { aspectRatio: '99:1', resolution: '4k', visualStyle: '手绘水彩', negative: '' },
+    characters: [
+      { id: 'hero', name: '林夏', description: '背着行囊的旅人', wardrobe: '青色斗篷' },
+      { name: '守卫' },
+      { id: 'hero', name: '重复 ID 角色' },
+      { description: '没有名字的角色会被丢弃' },
+    ],
+    scenes: [
+      {
+        id: 'scene',
+        title: '场景甲',
+        location: '山顶',
+        timeOfDay: '黄昏',
+        summary: '摘要',
+        shots: [
+          { id: 'dup', title: '镜头A', summary: '第一镜', duration: 2, shotSize: '特写', cameraMovement: '手持跟拍', dialogue: '“台词”', imagePrompt: 'CUSTOM-IMAGE-PROMPT', videoPrompt: 'CUSTOM-VIDEO-PROMPT' },
+          { id: 'dup', title: '镜头B', summary: '第二镜', duration: 99 },
+          { id: 'keep-3', title: '镜头C', summary: '第三镜', duration: 12.6 },
+          { title: '镜头D', summary: '第四镜', duration: 'not-a-number' },
+        ],
+      },
+      {
+        id: 'scene',
+        title: '场景乙',
+        shots: [
+          { id: 'bad id!!', title: '带非法字符的 ID', summary: '第五镜', duration: 4.4 },
+        ],
+      },
+    ],
+  }
+  const normalized = normalizeScript(raw)
+
+  assert.equal(normalized.title, '自定义脚本')
+  assert.equal(normalized.logline, '一段用于校验的故事')
+  assert.equal(normalized.sourceText, '原文保持不变')
+
+  // Style normalization: invalid values fall back to defaults, valid custom values survive.
+  assert.equal(normalized.style.aspectRatio, '16:9')
+  assert.equal(normalized.style.resolution, '1080p')
+  assert.equal(normalized.style.visualStyle, '手绘水彩')
+  assert.equal(normalized.style.negative, DEFAULT_STYLE.negative)
+  for (const key of Object.keys(DEFAULT_STYLE)) {
+    assert.ok(typeof normalized.style[key] === 'string' && normalized.style[key].length > 0, `style.${key} must be filled`)
+  }
+  assert.deepEqual(Object.keys(normalized.style).sort(), Object.keys(DEFAULT_STYLE).sort())
+
+  // Characters: nameless entries dropped, ids sanitized and de-duplicated.
+  assert.equal(normalized.characters.length, 3)
+  assert.equal(normalized.characters[0].id, 'hero')
+  assert.equal(normalized.characters[0].name, '林夏')
+  assert.equal(normalized.characters[0].wardrobe, '青色斗篷')
+  assert.ok(normalized.characters[1].id.startsWith('char-'))
+  assert.equal(normalized.characters[1].name, '守卫')
+  assert.equal(normalized.characters[2].id, 'hero-2')
+  assert.equal(normalized.characters[2].name, '重复 ID 角色')
+
+  // Scene ids de-duplicated, illegal shot id sanitized.
+  assert.equal(normalized.scenes[0].id, 'scene')
+  assert.equal(normalized.scenes[1].id, 'scene-2')
+  assert.equal(normalized.scenes[1].shots[0].id, 'badid')
+
+  // Duplicate shot ids are renamed uniquely, custom prompts are preserved.
+  const shots = listShots(normalized).map(row => row.shot)
+  assert.equal(shots.length, 5)
+  assert.equal(shots[0].id, 'dup')
+  assert.equal(shots[1].id, 'dup-2')
+  assert.equal(shots[2].id, 'keep-3')
+  assert.equal(shots[3].id.startsWith('shot-'), true)
+  assert.equal(new Set(shots.map(shot => shot.id)).size, shots.length)
+  assert.equal(shots[0].imagePrompt, 'CUSTOM-IMAGE-PROMPT')
+  assert.equal(shots[0].videoPrompt, 'CUSTOM-VIDEO-PROMPT')
+  assert.equal(shots[0].shotSize, '特写')
+  assert.match(shots[0].cameraMovement, /^手持跟拍：/)
+  assert.match(shots[0].cameraMovement, /呼吸式起伏/)
+
+  // Durations are clamped to 4..30 and rounded.
+  assert.equal(shots[0].duration, 4)
+  assert.equal(shots[1].duration, 30)
+  assert.equal(shots[2].duration, 13)
+  assert.equal(shots[3].duration, 6)
+  assert.equal(shots[4].duration, 4)
+
+  // Missing prompts are compiled for the remaining shots.
+  for (const shot of shots.slice(1)) {
+    assert.ok(shot.imagePrompt.includes('电影分镜关键帧'))
+    assert.ok(shot.videoPrompt.includes('@Image1'))
+  }
+
+  // Invocation options provide title fallback and style defaults when raw is empty.
+  const fallback = normalizeScript({ scenes: [] }, { title: '参数标题', aspectRatio: '9:16', resolution: '720p' })
+  assert.equal(fallback.title, '参数标题')
+  assert.equal(fallback.style.aspectRatio, '9:16')
+  assert.equal(fallback.style.resolution, '720p')
+  assert.equal(fallback.scenes.length, 1)
+  assert.equal(fallback.scenes[0].shots.length, 1)
+  assert.equal(fallback.scenes[0].shots[0].duration, 6)
+  assert.equal(fallback.scenes[0].shots[0].summary, '参数标题')
+  assert.ok(fallback.scenes[0].shots[0].videoPrompt.includes('@Image1'))
+  assert.equal(normalizeScript(null).scenes[0].shots[0].summary, '主角在主要场景中完成核心动作')
+
+  assert.equal(normalizeScript({ title: '内嵌标题' }, { title: '外部标题' }).title, '内嵌标题')
+  assert.equal(normalizeScript({}, { title: '外部标题' }).title, '外部标题')
+  assert.equal(normalizeScript(null).title, '未命名视频')
+
+  const styleFromFallback = normalizeStyle({}, { aspectRatio: '21:9', resolution: '720p' })
+  assert.equal(styleFromFallback.aspectRatio, '21:9')
+  assert.equal(styleFromFallback.resolution, '720p')
+  assert.equal(normalizeStyle({ aspectRatio: '4:3', resolution: 'auto' }).aspectRatio, '4:3')
+  assert.equal(normalizeStyle({ aspectRatio: '4:3', resolution: 'auto' }).resolution, 'auto')
+  assert.ok(ASPECT_RATIOS.includes('9:16'))
+  assert.ok(RESOLUTIONS.includes('720p'))
+})
+
+test('compilePromptsForScript recompiles prompts and compileVideoPrompt covers every generation mode', () => {
+  const script = autoScript({ title: '模式测试', sourceText: STORY })
+  const shot = listShots(script)[0].shot
+  const originalImagePrompt = shot.imagePrompt
+  const originalVideoPrompt = shot.videoPrompt
+  assert.ok(originalImagePrompt.includes('电影分镜关键帧'))
+  assert.ok(originalVideoPrompt.includes('@Image1'))
+
+  shot.imagePrompt = 'STALE-IMAGE-PROMPT'
+  shot.videoPrompt = 'STALE-VIDEO-PROMPT'
+  const returned = compilePromptsForScript(script)
+  assert.equal(returned, script)
+  assert.equal(shot.imagePrompt, compileImagePrompt(shot, script))
+  assert.equal(shot.videoPrompt, compileVideoPrompt(shot, script, { mode: 'image_to_video' }))
+  assert.equal(shot.imagePrompt.includes('STALE'), false)
+  assert.equal(shot.videoPrompt.includes('STALE'), false)
+  assert.notEqual(shot.imagePrompt, 'STALE-IMAGE-PROMPT')
+  assert.notEqual(shot.videoPrompt, 'STALE-VIDEO-PROMPT')
+
+  const modes = [
+    ['text_to_video', ['生成一段', '单镜头完整动作', '起幅、过程与落幅']],
+    ['image_to_video', ['@Image1', '作为首帧主关键帧', '不重绘主体外观', '保持 @Image1 中主体、服装、场景结构、构图和光线方向一致']],
+    ['first_last', ['@Image1 作为首帧、@Image2 作为尾帧', '平滑演化', '不能瞬移或直接跳切']],
+    ['reference', ['参考提供的视觉素材']],
+    ['edit', ['@Video1', '定向编辑', '严格保留原视频的主体身份、动作结构、镜头运动、构图关系和场景布局']],
+    ['extend', ['@Video1', '最后一个镜头', '自然接续', '不重新起幅']],
+  ]
+  for (const [mode, fragments] of modes) {
+    const prompt = compileVideoPrompt(shot, script, { mode })
+    for (const fragment of fragments) {
+      assert.ok(prompt.includes(fragment), `${mode} prompt missing "${fragment}"`)
+    }
+    assert.ok(prompt.includes(`${shot.duration} 秒`), `${mode} prompt must mention duration`)
+    assert.ok(prompt.includes('【镜头语言】'))
+    assert.ok(prompt.includes('【连续性】'))
+    assert.ok(prompt.includes(DEFAULT_STYLE.continuity))
+    assert.ok(prompt.includes('【输出约束】'))
+    assert.ok(prompt.includes('无字幕'))
+    assert.ok(prompt.includes('【对白与口型】'), 'shot with dialogue must carry dialogue instruction')
+    assert.equal(prompt.includes('undefined'), false)
+  }
+
+  // Reference mode only cites the materials it actually receives.
+  const reference = compileVideoPrompt(shot, script, { mode: 'reference', hasReferenceVideo: true, imageCount: 1 })
+  assert.ok(reference.includes('@Video1'))
+  assert.ok(reference.includes('不要把 @Video1 的原始主体或画面内容直接复制进成片'))
+  assert.ok(reference.includes('@Image1'))
+  assert.ok(reference.includes('保持主体身份、服装、材质和场景结构一致'))
+
+  const referenceImageOnly = compileVideoPrompt(shot, script, { mode: 'reference', imageCount: 1 })
+  assert.ok(referenceImageOnly.includes('@Image1'))
+  assert.equal(referenceImageOnly.includes('@Video1'), false)
+
+  const referencePlain = compileVideoPrompt(shot, script, { mode: 'reference' })
+  assert.equal(referencePlain.includes('@Image1'), false)
+  assert.equal(referencePlain.includes('@Video1'), false)
+  assert.ok(referencePlain.includes('参考提供的视觉素材'))
+
+  // text_to_video and image_to_video do not cite media they do not use.
+  const textOnly = compileVideoPrompt(shot, script, { mode: 'text_to_video' })
+  assert.equal(textOnly.includes('@Image1'), false)
+  assert.equal(textOnly.includes('@Video1'), false)
+  const imageOnly = compileVideoPrompt(shot, script, { mode: 'image_to_video' })
+  assert.ok(imageOnly.includes('@Image1'))
+  assert.equal(imageOnly.includes('@Image2'), false)
+  assert.equal(imageOnly.includes('@Video1'), false)
+
+  // Duration is clamped in prompt copy; silent shots get the no-dialogue instruction.
+  const silentShot = { ...shot, duration: 99, dialogue: '' }
+  const longPrompt = compileVideoPrompt(silentShot, script, { mode: 'extend' })
+  assert.ok(longPrompt.includes('30 秒'))
+  assert.ok(longPrompt.includes('【对白】无对白'))
+  assert.equal(longPrompt.includes('【对白与口型】'), false)
+  const shortPrompt = compileVideoPrompt({ ...shot, duration: 1, dialogue: '' }, script, { mode: 'text_to_video' })
+  assert.ok(shortPrompt.includes('4 秒'))
+
+  // Unknown mode falls back to the image_to_video wording.
+  assert.ok(compileVideoPrompt(shot, script, { mode: 'mystery' }).includes('@Image1'))
+})
+
+test('assertScriptShape rejects empty scripts and out-of-range durations', () => {
+  expectImageError(() => assertScriptShape({ scenes: [] }), 'INVALID_SCRIPT', /至少需要一个场景和一个镜头/)
+  expectImageError(() => assertScriptShape({ scenes: [{ shots: [] }] }), 'INVALID_SCRIPT', /至少需要一个场景和一个镜头/)
+  expectImageError(() => assertScriptShape({}), 'INVALID_SCRIPT', /至少需要一个场景和一个镜头/)
+  expectImageError(() => assertScriptShape(null), 'INVALID_SCRIPT', /至少需要一个场景和一个镜头/)
+  expectImageError(
+    () => assertScriptShape({ scenes: [{ shots: [{ id: 'too-short', duration: 2 }] }] }),
+    'INVALID_SCRIPT',
+    /镜头 too-short 的时长必须在 4–30 秒之间/,
+  )
+  expectImageError(
+    () => assertScriptShape({ scenes: [{ shots: [{ id: 'too-long', duration: 31 }] }] }),
+    'INVALID_SCRIPT',
+    /时长必须在 4–30 秒之间/,
+  )
+  expectImageError(
+    () => assertScriptShape({ scenes: [{ shots: [{ id: 'nan', duration: Number.NaN }] }] }),
+    'INVALID_SCRIPT',
+    /时长必须在 4–30 秒之间/,
+  )
+
+  const script = autoScript({ sourceText: STORY })
+  assert.equal(assertScriptShape(script), script)
+  assert.equal(assertScriptShape(normalizeScript({ scenes: [] })).scenes[0].shots[0].duration, 6)
+})
+
+test('autoScript returns a usable one-shot draft for empty text and caps long text at 120 shots', () => {
+  const empty = autoScript({ title: '空白故事', sourceText: '   \n  ' })
+  assert.equal(empty.title, '空白故事')
+  assert.equal(empty.sourceText, '')
+  assert.equal(empty.scenes.length, 1)
+  const emptyShots = listShots(empty)
+  assert.equal(emptyShots.length, 1)
+  assert.equal(emptyShots[0].shot.title, '镜头 1')
+  assert.equal(emptyShots[0].shot.duration, 6)
+  assert.equal(emptyShots[0].shot.summary, '空白故事')
+  assert.ok(emptyShots[0].shot.imagePrompt.includes('电影分镜关键帧'))
+  assert.ok(emptyShots[0].shot.videoPrompt.includes('@Image1'))
+  assert.equal(assertScriptShape(empty), empty)
+
+  const bare = autoScript()
+  assert.equal(bare.title, '未命名视频')
+  assert.equal(listShots(bare).length, 1)
+  assert.equal(listShots(bare)[0].shot.summary, '主角在主要场景中完成核心动作')
+
+  const sentence = '清晨的山谷里林夏沿着石阶向前奔跑薄雾从她身边缓缓流过远处的钟声在峡谷间回荡林夏停下脚步望向云雾中的山顶。'
+  const paragraph = Array.from({ length: 5 }, () => sentence).join('')
+  const longSource = Array.from({ length: 40 }, () => paragraph).join('\n')
+  const long = autoScript({ title: '长文', sourceText: longSource })
+  const longShots = listShots(long)
+  assert.equal(longShots.length, 120, 'long text must be capped at 120 shots')
+  assert.ok(longShots.length <= 120)
+  assert.equal(new Set(longShots.map(row => row.shot.id)).size, 120, 'capped shots keep unique ids')
+  for (const { shot } of longShots) {
+    assert.ok(shot.duration >= 4 && shot.duration <= 30)
+    assert.ok(shot.videoPrompt.includes('@Image1'))
+  }
+  assert.ok(long.scenes.length >= 1)
+  assert.ok(long.sourceText.length > 0)
+  assert.equal(assertScriptShape(long), long)
+})
