@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  analyzeVideoMotion,
   burnSubtitles,
   formatSrt,
   mixAudio,
@@ -486,6 +487,24 @@ test('burnSubtitles rejects empty subtitle content', async () => {
   )
 })
 
+test('analyzeVideoMotion distinguishes a still image with audio from real motion', async () => {
+  const still = await analyzeVideoMotion(fixtures.blackClip)
+  assert.equal(still.static, true, `blackClip is a still image plus audio, got ${JSON.stringify(still)}`)
+  assert.equal(still.reason, 'static-image-with-audio')
+  assert.ok(still.meanDiff < 0.0015)
+  assert.ok(still.stillRatio >= 0.8)
+
+  const moving = await analyzeVideoMotion(fixtures.clipA)
+  assert.equal(moving.static, false, `testsrc2 clip has real motion, got ${JSON.stringify(moving)}`)
+  assert.ok(moving.meanDiff > 0.0015)
+  assert.ok(moving.sampledFrames >= 2)
+
+  await assert.rejects(
+    analyzeVideoMotion(join(root, 'missing.mp4')),
+    err => err.code === 'MEDIA_PROBE_FAILED',
+  )
+})
+
 /* ----------------------------- runner ----------------------------------- */
 
 test('runFfmpeg reports stderr tail, kills on abort and timeout', async () => {
@@ -516,5 +535,38 @@ test('runFfmpeg reports stderr tail, kills on abort and timeout', async () => {
       { timeoutMs: 60 },
     ),
     err => err.code === 'MEDIA_RENDER_FAILED' && /超时/.test(err.message),
+  )
+})
+
+test('renderSequence supports per-boundary transitions array and validates its length', async () => {
+  const output = join(root, 'per-boundary.mp4')
+  await renderSequence({
+    clips: [
+      { path: fixtures.clipA },
+      { path: fixtures.redClip },
+      { path: fixtures.greenClip },
+    ],
+    output,
+    width: 320,
+    height: 180,
+    fps: 30,
+    transition: { type: 'none', duration: 0.5, color: 'black' },
+    transitions: [
+      { type: 'fade', duration: 0.2, color: 'black' },
+      { type: 'none' },
+    ],
+    tempDir: workTmp,
+  })
+  const info = await probeMedia(output)
+  assert.equal(info.hasVideo, true)
+  assert.ok(Math.abs(info.duration - 2.6) < 0.3, `duration=${info.duration}`)
+  await assert.rejects(
+    renderSequence({
+      clips: [{ path: fixtures.clipA }, { path: fixtures.redClip }],
+      output: join(root, 'bad-transitions.mp4'),
+      transitions: [{ type: 'fade', duration: 0.2 }, { type: 'none' }],
+      tempDir: workTmp,
+    }),
+    err => err.code === 'MEDIA_RENDER_FAILED' && /transitions 长度/.test(err.message),
   )
 })

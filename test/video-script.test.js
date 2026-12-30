@@ -2,8 +2,19 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   ASPECT_RATIOS,
+  CHARACTER_LOCK_TAG,
   DEFAULT_STYLE,
+  MOTION_GUARD_TAG,
+  MOTION_RETRY_TAG,
   RESOLUTIONS,
+  SCENE_LOCK_TAG,
+  STYLE_LOCK_TAG,
+  applySceneLock,
+  applyMotionGuard,
+  buildShotImagePrompt,
+  buildShotVideoPrompt,
+  charactersForShot,
+  sceneForShot,
   assertScriptShape,
   autoScript,
   compileImagePrompt,
@@ -315,6 +326,96 @@ test('assertScriptShape rejects empty scripts and out-of-range durations', () =>
   const script = autoScript({ sourceText: STORY })
   assert.equal(assertScriptShape(script), script)
   assert.equal(assertScriptShape(normalizeScript({ scenes: [] })).scenes[0].shots[0].duration, 6)
+})
+
+test('video prompts enforce continuous motion and applyMotionGuard covers custom/standalone/retry prompts', () => {
+  const script = autoScript({ title: '运动强制', sourceText: STORY })
+  const shot = listShots(script)[0].shot
+  for (const mode of ['text_to_video', 'image_to_video', 'first_last', 'reference', 'edit', 'extend']) {
+    const prompt = compileVideoPrompt(shot, script, { mode })
+    assert.ok(prompt.includes(MOTION_GUARD_TAG), `${mode} prompt must carry the motion requirement`)
+    assert.ok(prompt.includes('静止图片'), `${mode} prompt must forbid a still image`)
+  }
+
+  const custom = '一只猫懒洋洋地趴在窗台上。'
+  const guarded = applyMotionGuard(custom)
+  assert.ok(guarded.startsWith(custom))
+  assert.ok(guarded.includes(MOTION_GUARD_TAG))
+  assert.equal(guarded.includes(MOTION_RETRY_TAG), false)
+  assert.equal(applyMotionGuard(guarded), guarded, 'motion guard must not be appended twice')
+
+  const retry = applyMotionGuard(guarded, { retry: true })
+  assert.ok(retry.includes(MOTION_GUARD_TAG))
+  assert.ok(retry.includes(MOTION_RETRY_TAG), 'static retry must carry the stronger motion block')
+  assert.equal(applyMotionGuard(retry, { retry: true }), retry, 'motion retry block must not be appended twice')
+})
+
+test('style and character locks keep custom shot prompts consistent across shots', () => {
+  const script = autoScript({ title: '一致性', sourceText: STORY })
+  const shot = listShots(script)[0].shot
+  const imagePrompt = compileVideoPrompt(shot, script, { mode: 'image_to_video' })
+  assert.ok(compileImagePrompt(shot, script).includes(STYLE_LOCK_TAG), 'compiled image prompt must carry the style lock')
+  assert.ok(imagePrompt.includes(STYLE_LOCK_TAG), 'compiled video prompt must carry the style lock')
+  assert.ok(imagePrompt.includes('禁止镜头之间切换写实/二次元/3D'), 'style lock must forbid switching art styles between shots')
+
+  const characters = [
+    { name: '鲸鱼女仆', description: '蓝发Q版女仆', wardrobe: '深蓝白色女仆装' },
+    { name: '林夏', description: '黑发年轻女性', wardrobe: '米色针织开衫' },
+  ]
+  const shotOnlyLinxia = { id: 's1', title: '归家', summary: '林夏疲惫地坐在沙发上', subjectAction: '林夏叹气' }
+  const shotBoth = { id: 's2', title: '魔法', summary: '鲸鱼女仆把抱枕递给林夏', subjectAction: '鲸鱼女仆挥手' }
+  assert.deepEqual(charactersForShot(shotOnlyLinxia, characters).map(c => c.name), ['林夏'])
+  assert.deepEqual(charactersForShot(shotBoth, characters).map(c => c.name), ['鲸鱼女仆', '林夏'])
+  assert.deepEqual(charactersForShot({ title: '空镜', summary: '雨落在窗上' }, characters).map(c => c.name), ['鲸鱼女仆', '林夏'], 'fallback keeps all characters when no name is mentioned')
+
+  const custom = { ...shotOnlyLinxia, imagePrompt: 'CUSTOM: 林夏坐在沙发上', videoPrompt: 'CUSTOM VIDEO: 林夏转头' }
+  const guardedImage = buildShotImagePrompt(custom, { style: { visualStyle: '高质量2D动画电影' }, characters })
+  assert.ok(guardedImage.startsWith('CUSTOM: 林夏坐在沙发上'))
+  assert.ok(guardedImage.includes(STYLE_LOCK_TAG))
+  assert.ok(guardedImage.includes(CHARACTER_LOCK_TAG))
+  assert.ok(guardedImage.includes('林夏：黑发年轻女性'))
+  assert.equal(guardedImage.includes('鲸鱼女仆：蓝发Q版女仆'), false, 'character lock only lists characters appearing in this shot')
+  assert.equal(buildShotImagePrompt(custom, { style: { visualStyle: '高质量2D动画电影' }, characters }), guardedImage, 'guards are idempotent')
+
+  const guardedVideo = buildShotVideoPrompt(custom, { style: { visualStyle: '高质量2D动画电影' }, characters })
+  assert.ok(guardedVideo.startsWith('CUSTOM VIDEO: 林夏转头'))
+  assert.ok(guardedVideo.includes(STYLE_LOCK_TAG))
+  assert.ok(guardedVideo.includes(CHARACTER_LOCK_TAG))
+  assert.ok(guardedVideo.includes(MOTION_GUARD_TAG))
+  assert.equal(buildShotVideoPrompt(custom, { style: { visualStyle: '高质量2D动画电影' }, characters }), guardedVideo, 'video guards are idempotent')
+})
+
+test('scene context and scene lock are included in shot prompts and differ across scenes', () => {
+  const script = {
+    style: { visualStyle: '高质量2D动画电影' },
+    characters: [],
+    scenes: [
+      { id: 'scene-a', title: '清晨森林', location: '森林石桥', timeOfDay: '清晨', summary: '薄雾笼罩的森林。', shots: [{ id: 'shot-a', title: '入林', summary: '林夏走过石桥。' }] },
+      { id: 'scene-b', title: '夜晚营地', location: '营地', timeOfDay: '夜晚', summary: '篝火旁的营地。', shots: [{ id: 'shot-b', title: '篝火', summary: '林夏坐在篝火旁。' }] },
+    ],
+  }
+  const shotA = script.scenes[0].shots[0]
+  const shotB = script.scenes[1].shots[0]
+  assert.equal(sceneForShot(script, shotA), script.scenes[0])
+  assert.equal(sceneForShot(script, shotB), script.scenes[1])
+  for (const prompt of [compileImagePrompt(shotA, script), compileVideoPrompt(shotA, script, { mode: 'image_to_video' })]) {
+    assert.ok(prompt.includes('【场景设定】'))
+    assert.ok(prompt.includes('清晨森林'))
+    assert.ok(prompt.includes('森林石桥'))
+    assert.ok(prompt.includes('清晨'))
+    assert.ok(prompt.includes(SCENE_LOCK_TAG))
+    assert.ok(prompt.includes('同一场景内所有镜头必须保持同一地点'))
+    assert.equal(prompt.includes('夜晚营地'), false)
+  }
+  const builtB = buildShotImagePrompt(shotB, script)
+  assert.ok(builtB.includes('夜晚营地'))
+  assert.ok(builtB.includes('营地'))
+  assert.ok(builtB.includes('夜晚'))
+  assert.ok(builtB.includes(SCENE_LOCK_TAG))
+  const custom = applySceneLock('CUSTOM-SCENE-PROMPT', script.scenes[1])
+  assert.ok(custom.startsWith('CUSTOM-SCENE-PROMPT'))
+  assert.ok(custom.includes('夜晚营地'))
+  assert.equal(applySceneLock(custom, script.scenes[1]), custom, 'scene lock is idempotent')
 })
 
 test('autoScript returns a usable one-shot draft for empty text and caps long text at 120 shots', () => {

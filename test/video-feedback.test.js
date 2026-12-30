@@ -29,6 +29,7 @@ before(async () => {
   assert.equal(tools.available, true, `bundled FFmpeg/FFprobe is required: ${tools.error}`)
   const dir = mkdtempSync(join(tmpdir(), 'ph-video-feedback-fixtures-'))
   const mp4 = join(dir, 'fixture.mp4')
+  const staticMp4 = join(dir, 'static.mp4')
   // 2 second, 320x180 h264 video with an AAC sine wave audio track.
   await runFfmpeg([
     '-hide_banner', '-loglevel', 'error', '-y',
@@ -42,8 +43,25 @@ before(async () => {
   assert.equal(info.hasVideo, true)
   assert.equal(info.hasAudio, true)
   assert.ok(Math.abs(info.duration - 2) < 0.1)
+  // 2 second still image with an audio track: the exact failure mode we must reject.
+  await runFfmpeg([
+    '-hide_banner', '-loglevel', 'error', '-y',
+    '-f', 'lavfi', '-t', '2', '-i', 'color=c=blue:size=320x180:rate=30',
+    '-f', 'lavfi', '-t', '2', '-i', 'sine=frequency=440:sample_rate=44100',
+    '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+    '-c:a', 'aac', '-b:a', '128k', '-ac', '2', '-t', '2',
+    '-movflags', '+faststart', staticMp4,
+  ])
   const png = makePng(64, 48)
-  fixtures = { dir, mp4, mp4Bytes: readFileSync(mp4), png, pngBytes: png }
+  fixtures = {
+    dir,
+    mp4,
+    mp4Bytes: readFileSync(mp4),
+    staticMp4,
+    staticBytes: readFileSync(staticMp4),
+    png,
+    pngBytes: png,
+  }
 })
 
 after(() => {
@@ -67,6 +85,8 @@ async function startMock(assets) {
     // Outcomes consumed in creation order: the provider task for the next POST /v1/videos
     // returns this payload from its 2nd poll onward (default: completed).
     nextCreateOutcomes: [],
+    // Content payloads consumed in download order; falls back to the animated fixture.
+    contentQueue: [],
     otherCalls: [],
   }
   const sendJson = (res, status, value) => {
@@ -144,8 +164,9 @@ async function startMock(assets) {
           sendJson(res, 404, { error: { message: 'task not found' } })
           return
         }
-        res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': String(assets.mp4Bytes.length) })
-        res.end(method === 'HEAD' ? undefined : assets.mp4Bytes)
+        const body = state.contentQueue.length ? state.contentQueue.shift() : assets.mp4Bytes
+        res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': String(body.length) })
+        res.end(method === 'HEAD' ? undefined : body)
         return
       }
       const pollMatch = /^\/v1\/videos\/([^/]+)$/.exec(pathname)
@@ -1433,4 +1454,281 @@ test('auto-retry: autoRetries:0 and non-retryable provider error codes leave the
   assert.equal(mock.state.tasks.size, createsBefore2 + 1, 'only the two initial provider tasks exist (one per project), no retry task')
   assert.equal(mock.state.videoContentCalls.filter(call => call.taskId === failedTask2.providerTaskId).length, 0, 'non-retryable failed task must not be downloaded')
   assertNoSecrets(failedProject2, 'non-retryable failure project')
+})
+
+test('static clip (still image + audio) is rejected and auto-retried with a stronger motion prompt', async t => {
+  const { videoStudio, mock } = await setup(t)
+  mock.state.contentQueue.push(fixtures.staticBytes, fixtures.mp4Bytes)
+  const project = await approvedSingleShotProject(videoStudio, 'Static Retry')
+  const started = await videoStudio.generateClips({ projectId: project.id, confirmPaid: true })
+  assert.equal(started.tasks.length, 1)
+  const firstTask = started.tasks[0]
+  assert.ok(firstTask.prompt.includes('【运动硬性要求】'), 'initial prompt must enforce continuous motion')
+  assert.equal(mock.state.videoCreates.length, 1)
+
+  const waited = await videoStudio.waitForProjectClips({ projectId: project.id, intervalMs: 500, timeoutSeconds: 30 })
+  assert.equal(waited.timedOut, false, 'waitForProjectClips timed out')
+  assert.equal(mock.state.videoCreates.length, 2, 'static output must trigger exactly one auto retry')
+  const retryCreate = mock.state.videoCreates[1]
+  assert.ok(retryCreate.utf8.includes('【动态重试·必须明显运动】'), 'retry payload must carry the stronger motion-retry block')
+
+  const done = waited.project
+  const oldTask = done.tasks.find(task => task.id === firstTask.id)
+  assert.equal(oldTask.status, 'failed')
+  assert.equal(oldTask.error.code, 'video_static_output')
+  assert.equal(oldTask.motion.static, true)
+  const retryTask = done.tasks.find(task => task.id !== firstTask.id)
+  assert.ok(retryTask, 'a retry task record must be appended')
+  assert.equal(retryTask.parentTaskId, firstTask.id)
+  assert.equal(retryTask.attempt, 2)
+  assert.equal(retryTask.status, 'completed')
+  assert.equal(retryTask.motion.static, false)
+  assert.ok(retryTask.prompt.includes('【动态重试·必须明显运动】'))
+
+  const shot = done.shots[0]
+  assert.equal(shot.clip.status, 'ready', 'the animated retry result must be accepted')
+  assert.equal(shot.clip.taskRecordId, retryTask.id)
+  const media = done.media.find(item => item.id === shot.clip.mediaId)
+  assert.ok(media)
+  assert.equal(media.motion.static, false)
+  assert.equal(done.media.some(item => item.motion?.static), false, 'the rejected static clip must not enter project media or the timeline')
+  assertNoSecrets(done, 'static retry project')
+})
+
+test('static clip with autoRetries:0 is rejected as failed without creating another paid task', async t => {
+  const { videoStudio, mock } = await setup(t)
+  mock.state.contentQueue.push(fixtures.staticBytes)
+  const project = await approvedSingleShotProject(videoStudio, 'Static No Retry')
+  const started = await videoStudio.generateClips({ projectId: project.id, confirmPaid: true, autoRetries: 0 })
+  assert.equal(started.tasks[0].maxAttempts, 1)
+  const waited = await videoStudio.waitForProjectClips({ projectId: project.id, intervalMs: 500, timeoutSeconds: 20 })
+  assert.equal(waited.timedOut, false)
+  assert.equal(mock.state.videoCreates.length, 1, 'autoRetries:0 must not resubmit a static result')
+  const done = waited.project
+  const task = done.tasks[0]
+  assert.equal(task.status, 'failed')
+  assert.equal(task.error.code, 'video_static_output')
+  assert.equal(task.motion.static, true)
+  assert.equal(task.outputFile, '')
+  const shot = done.shots[0]
+  assert.equal(shot.clip.status, 'failed')
+  assert.equal(shot.clip.mediaId, null)
+  assert.match(shot.clip.error, /静态画面/)
+  assert.equal(done.media.filter(item => item.role === 'clip').length, 0)
+  assert.equal(done.edit.clips.length, 0, 'a rejected static clip must not be added to the timeline')
+  assertNoSecrets(done, 'static no-retry project')
+})
+
+test('style and character consistency: locks, per-shot references, composed reference sheets and video prompt guards', async t => {
+  const { videoStudio, studio, mock } = await setup(t)
+  const maidAsset = await createStudioAsset(studio, '鲸鱼女仆角色设定', 'consistency-maid')
+  const linxiaAsset = await createStudioAsset(studio, '林夏角色设定', 'consistency-linxia')
+  const created = await videoStudio.createProject({
+    sessionId: SESSION,
+    title: 'Consistency Project',
+    sourceText: '鲸鱼女仆在客厅展示抱枕，林夏开心地接过抱枕。',
+    targetDuration: 10,
+    characterAssetIds: [maidAsset.id],
+    characterName: '鲸鱼女仆',
+    characterDescription: '蓝发Q版女仆',
+    characterWardrobe: '深蓝白色女仆装',
+  })
+  assert.equal(created.shots.length, 2)
+  const withLinxia = await videoStudio.addCharacter({
+    projectId: created.id,
+    name: '林夏',
+    description: '黑发年轻女性',
+    wardrobe: '米色针织开衫',
+    referenceAssetId: linxiaAsset.id,
+  })
+  assert.equal(withLinxia.character.name, '林夏')
+  assert.notEqual(withLinxia.character.id, 'char-main', 'adding a named character must not rename the existing main character')
+  assert.equal(withLinxia.script.characters.length, 2)
+  const maid = withLinxia.script.characters.find(character => character.name === '鲸鱼女仆')
+  const linxia = withLinxia.script.characters.find(character => character.name === '林夏')
+  assert.ok(maid.referenceMediaId && linxia.referenceMediaId)
+  assert.equal(withLinxia.warnings.some(warning => warning.includes('尚未绑定参考图')), false)
+
+  const [shotA, shotB] = created.shots
+  const customA = 'CUSTOM-IMG-A: 竖屏画面，鲸鱼女仆举起抱枕'
+  const customB = 'CUSTOM-IMG-B: 竖屏画面，林夏抱着抱枕'
+  const customVideoA = 'CUSTOM-VID-A: 鲸鱼女仆举起抱枕轻轻晃动'
+  const customVideoB = 'CUSTOM-VID-B: 林夏抱着抱枕转头微笑'
+  const saved = await videoStudio.saveScript({
+    projectId: created.id,
+    title: 'Consistency Project',
+    script: {
+      title: 'Consistency Project',
+      logline: '鲸鱼女仆与林夏展示抱枕',
+      style: {
+        visualStyle: '高质量2D动画电影风格，干净深色线稿与赛璐璐上色',
+        colorPalette: '奶油白与海洋蓝',
+        lighting: '柔和暖光',
+        lens: '50mm 电影定焦镜头',
+        film: '24fps 电影节奏',
+        aspectRatio: '9:16',
+        resolution: '720p',
+        negative: '字幕、水印',
+        continuity: '保持角色、服装与场景一致',
+      },
+      characters: withLinxia.script.characters,
+      scenes: [{
+        id: 'scene-consistency',
+        title: '客厅',
+        summary: '鲸鱼女仆向林夏展示抱枕',
+        location: '客厅',
+        timeOfDay: '傍晚',
+        shots: [
+          { id: shotA.id, title: '女仆展示', summary: '鲸鱼女仆在客厅举起奶油白抱枕', subjectAction: '鲸鱼女仆举起抱枕微笑', duration: 5, imagePrompt: customA, videoPrompt: customVideoA },
+          { id: shotB.id, title: '林夏接过', summary: '林夏抱着奶油白抱枕微笑', subjectAction: '林夏接过抱枕微笑', duration: 5, imagePrompt: customB, videoPrompt: customVideoB },
+        ],
+      }],
+    },
+  })
+  assert.equal(saved.shots[0].imagePrompt, customA, 'custom prompt stays untouched in the script')
+  await videoStudio.approveScript({ projectId: created.id })
+  const product = await videoStudio.uploadMedia({
+    projectId: created.id,
+    name: 'product.png',
+    kind: 'image',
+    data: makePng(80, 80, [235, 225, 210, 255]).toString('base64'),
+  })
+  assert.equal(product.media.kind, 'image')
+  const editsBefore = mock.state.editCallsLog.length
+  await videoStudio.generateImages({ projectId: created.id, referenceMediaId: product.media.id })
+  const waited = await videoStudio.waitForProjectImages({ projectId: created.id, intervalMs: 200, timeoutSeconds: 25 })
+  assert.equal(waited.timedOut, false, 'waitForProjectImages timed out')
+  assert.equal(mock.state.editCallsLog.length, editsBefore + 2, 'each shot must use a reference-driven edit')
+  const edits = mock.state.editCallsLog.slice(editsBefore)
+  assert.ok(edits[0].utf8.includes('CUSTOM-IMG-A'))
+  assert.ok(edits[0].utf8.includes('全局画风锁定'), 'generation must append the global style lock even to custom prompts')
+  assert.ok(edits[0].utf8.includes('角色一致性锁定'), 'generation must append the character lock')
+  assert.ok(edits[0].utf8.includes('鲸鱼女仆'))
+  assert.ok(edits[0].utf8.includes('参考素材'))
+  assert.equal(edits[0].utf8.includes('林夏：黑发年轻女性'), false, 'shot without 林夏 must not receive her character lock')
+  assert.ok(edits[1].utf8.includes('林夏'))
+  assert.ok(edits[1].utf8.includes('CUSTOM-IMG-B'))
+
+  const project = waited.project
+  const [finalA, finalB] = project.shots
+  assert.deepEqual(
+    finalA.image.referenceMediaIds.slice().sort(),
+    [maid.referenceMediaId, product.media.id].sort(),
+    'shot A must combine its character reference with the explicit product reference',
+  )
+  assert.deepEqual(
+    finalB.image.referenceMediaIds.slice().sort(),
+    [linxia.referenceMediaId, product.media.id].sort(),
+    'shot B must combine its own character reference with the product reference',
+  )
+  assert.ok(finalA.image.prompt.includes('【全局画风锁定】'))
+  assert.ok(finalA.image.prompt.includes('【角色一致性锁定】'))
+  assert.ok(Object.keys(project.referenceAssets).filter(key => key.startsWith('sheet:')).length >= 2, 'composed reference sheets must be cached')
+  const refFiles = await fs.readdir(join(project.folder, 'images', 'references'))
+  assert.ok(refFiles.length >= 2, `expected composed reference sheets on disk, got ${refFiles.join(', ')}`)
+  assertNoSecrets(project, 'consistency project after images')
+
+  await videoStudio.approveImages({ projectId: created.id })
+  const createsBefore = mock.state.videoCreates.length
+  await videoStudio.generateClips({ projectId: created.id, confirmPaid: true })
+  assert.equal(mock.state.videoCreates.length, createsBefore + 2)
+  const videoCall = mock.state.videoCreates[createsBefore]
+  assert.ok(videoCall.utf8.includes('CUSTOM-VID-A'))
+  assert.ok(videoCall.utf8.includes('【全局画风锁定】'), 'video payload must carry the style lock')
+  assert.ok(videoCall.utf8.includes('【角色一致性锁定】'), 'video payload must carry the character lock')
+  assert.ok(videoCall.utf8.includes('【运动硬性要求】'), 'video payload must still carry the motion guard')
+})
+
+test('missing character reference triggers a warning and never borrows another character reference', async t => {
+  const { videoStudio, studio } = await setup(t)
+  const maidAsset = await createStudioAsset(studio, '鲸鱼女仆角色设定', 'warn-maid')
+  const created = await videoStudio.createProject({
+    sessionId: SESSION,
+    title: 'Missing Ref',
+    sourceText: '鲸鱼女仆向林夏展示抱枕。',
+    targetDuration: 8,
+    characterAssetIds: [maidAsset.id],
+    characterName: '鲸鱼女仆',
+    characterDescription: '蓝发女仆',
+  })
+  assert.equal(created.warnings.some(warning => warning.includes('鲸鱼女仆') && warning.includes('尚未绑定参考图')), false)
+  const withMissing = await videoStudio.addCharacter({ projectId: created.id, name: '林夏', description: '黑发女孩' })
+  assert.equal(withMissing.character.referenceMediaId, null, 'a new character must not silently borrow another character reference')
+  assert.ok(
+    withMissing.warnings.some(warning => warning.includes('林夏') && warning.includes('尚未绑定参考图')),
+    `expected missing-reference warning for 林夏, got: ${withMissing.warnings.join(' | ')}`,
+  )
+  const linxiaAsset = await createStudioAsset(studio, '林夏角色设定', 'warn-linxia')
+  const fixed = await videoStudio.addCharacter({ projectId: created.id, name: '林夏', referenceAssetId: linxiaAsset.id })
+  assert.ok(fixed.character.referenceMediaId)
+  assert.equal(fixed.warnings.some(warning => warning.includes('林夏') && warning.includes('尚未绑定参考图')), false)
+})
+
+test('scene locks reach video prompts and per-shot transitions drive rendering until overridden', async t => {
+  const { videoStudio, mock } = await setup(t)
+  const created = await videoStudio.createProject({
+    sessionId: SESSION,
+    title: 'Scene Consistency',
+    sourceText: '场景一致性测试。',
+    targetDuration: 10,
+  })
+  assert.equal(created.shots.length, 2)
+  const [shotA, shotB] = created.shots
+  await videoStudio.saveScript({
+    projectId: created.id,
+    title: 'Scene Consistency',
+    script: {
+      title: 'Scene Consistency',
+      style: { visualStyle: '高质量2D动画电影', aspectRatio: '16:9', resolution: '720p' },
+      scenes: [
+        {
+          id: 'scene-a', title: '清晨森林', location: '森林石桥', timeOfDay: '清晨', summary: '薄雾笼罩的森林石桥。',
+          shots: [{ id: shotA.id, title: '入林', summary: '林夏走过石桥。', duration: 5, transition: '淡入淡出 0.4s', imagePrompt: 'CUSTOM SCENE A', videoPrompt: 'CUSTOM VIDEO A' }],
+        },
+        {
+          id: 'scene-b', title: '夜晚营地', location: '营地', timeOfDay: '夜晚', summary: '篝火旁的营地。',
+          shots: [{ id: shotB.id, title: '篝火', summary: '林夏坐在篝火旁。', duration: 5, transition: '硬切', imagePrompt: 'CUSTOM SCENE B', videoPrompt: 'CUSTOM VIDEO B' }],
+        },
+      ],
+    },
+  })
+  await videoStudio.approveScript({ projectId: created.id })
+  const board = await uploadFixturePng(videoStudio, created.id)
+  for (const shot of created.shots) {
+    await videoStudio.setShotImage({ projectId: created.id, shotId: shot.id, mediaId: board.media.id })
+  }
+  await videoStudio.approveImages({ projectId: created.id })
+  await videoStudio.generateClips({ projectId: created.id, confirmPaid: true })
+  assert.equal(mock.state.videoCreates.length, 2)
+  assert.ok(mock.state.videoCreates[0].utf8.includes('清晨森林'))
+  assert.ok(mock.state.videoCreates[0].utf8.includes('森林石桥'))
+  assert.ok(mock.state.videoCreates[0].utf8.includes('【场景一致性锁定】'))
+  assert.equal(mock.state.videoCreates[0].utf8.includes('夜晚营地'), false)
+  assert.ok(mock.state.videoCreates[1].utf8.includes('夜晚营地'))
+  assert.ok(mock.state.videoCreates[1].utf8.includes('【场景一致性锁定】'))
+  const waited = await videoStudio.waitForProjectClips({ projectId: created.id, intervalMs: 500, timeoutSeconds: 25 })
+  assert.equal(waited.timedOut, false)
+  assert.equal(waited.project.shots.every(shot => shot.clip.status === 'ready'), true)
+
+  const first = await videoStudio.renderProject({ projectId: created.id })
+  assert.equal(first.render.transitions.length, 1)
+  assert.equal(first.render.transitions[0].type, 'fade')
+  assert.equal(first.render.transitions[0].duration, 0.4)
+  assert.equal(existsSync(first.render.outputPath), true)
+
+  const overridden = await videoStudio.editProject({
+    projectId: created.id,
+    operations: [{ op: 'set_transition', type: 'fade', duration: 0.8 }],
+    render: true,
+  })
+  assert.equal(overridden.render.transitions.length, 1)
+  assert.equal(overridden.render.transitions[0].duration, 0.8)
+  const restored = await videoStudio.editProject({
+    projectId: created.id,
+    operations: [{ op: 'set_transition', useScript: true }],
+    render: true,
+  })
+  assert.equal(restored.render.transitions[0].type, 'fade')
+  assert.equal(restored.render.transitions[0].duration, 0.4)
+  assert.equal(restored.project.edit.transitionCustomized, false)
 })

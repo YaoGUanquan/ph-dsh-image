@@ -27,6 +27,7 @@ before(async () => {
   const dir = mkdtempSync(join(tmpdir(), 'ph-video-fixtures-'))
   const mp4 = join(dir, 'fixture.mp4')
   const mp3 = join(dir, 'fixture.mp3')
+  const staticMp4 = join(dir, 'static.mp4')
   // 2 second, 320x180 h264 video with an AAC sine wave audio track.
   await runFfmpeg([
     '-hide_banner', '-loglevel', 'error', '-y',
@@ -42,6 +43,15 @@ before(async () => {
     '-f', 'lavfi', '-t', '1.5', '-i', 'sine=frequency=440:sample_rate=44100',
     '-c:a', 'libmp3lame', '-b:a', '96k', mp3,
   ])
+  // 2 second still image with an audio track (must be detected as static).
+  await runFfmpeg([
+    '-hide_banner', '-loglevel', 'error', '-y',
+    '-f', 'lavfi', '-t', '2', '-i', 'color=c=blue:size=320x180:rate=30',
+    '-f', 'lavfi', '-t', '2', '-i', 'sine=frequency=440:sample_rate=44100',
+    '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+    '-c:a', 'aac', '-b:a', '128k', '-ac', '2', '-t', '2',
+    '-movflags', '+faststart', staticMp4,
+  ])
   const png = makePng(64, 48)
   fixtures = {
     dir,
@@ -49,6 +59,7 @@ before(async () => {
     mp3,
     mp4Bytes: readFileSync(mp4),
     mp3Bytes: readFileSync(mp3),
+    staticBytes: readFileSync(staticMp4),
     png,
     pngBytes: png,
   }
@@ -75,6 +86,7 @@ async function startMock(assets) {
     tasks: new Map(),
     nextTask: 0,
     nextTaskFinal: null,
+    contentQueue: [],
     otherCalls: [],
   }
   const sendJson = (res, status, value) => {
@@ -138,8 +150,9 @@ async function startMock(assets) {
           sendJson(res, 404, { error: { message: 'task not found' } })
           return
         }
-        res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': String(assets.mp4Bytes.length) })
-        res.end(method === 'HEAD' ? undefined : assets.mp4Bytes)
+        const body = state.contentQueue.length ? state.contentQueue.shift() : assets.mp4Bytes
+        res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': String(body.length) })
+        res.end(method === 'HEAD' ? undefined : body)
         return
       }
       const pollMatch = /^\/v1\/videos\/([^/]+)$/.exec(pathname)
@@ -1113,13 +1126,15 @@ test('standalone generation gates payment, allows regeneration, uploads local ma
   for (const call of mock.state.videoCreates) {
     assert.equal(call.headers.authorization, `Bearer ${KEY_VIDEO}`)
     assert.equal(call.contentType, 'application/json')
-    assert.deepEqual(call.json, {
+    const { prompt, ...rest } = call.json
+    assert.deepEqual(rest, {
       model: 'muse-video-2.0',
-      prompt: '一只猫在窗台上看雨',
       duration: 4,
       aspect_ratio: '16:9',
       resolution: '720p',
     })
+    assert.ok(prompt.startsWith('一只猫在窗台上看雨'), 'standalone prompt must keep the user prompt')
+    assert.ok(prompt.includes('【运动硬性要求】'), 'standalone prompt must require continuous motion')
   }
 
   // Generate two real image assets through ImageStudio (uses /v1/images/generations).
@@ -1389,4 +1404,32 @@ test('restart resumes in-progress project clips without duplicate paid tasks and
   assertNoSecrets(failedWait.task, 'failed standalone task')
   assertNoSecrets(failedFetched, 'failed standalone task refetch')
   assertInside(resumedProject.folder, persistedFile, 'persisted project file')
+})
+
+test('standalone video that is a still image with audio is rejected instead of delivered', async t => {
+  const { videoStudio, mock, videoOut } = await setup(t)
+  mock.state.contentQueue.push(fixtures.staticBytes)
+  const started = await videoStudio.createStandaloneVideo({
+    sessionId: SESSION,
+    prompt: '一只鸟站在树枝上',
+    duration: 4,
+    confirmPaid: true,
+  })
+  const waited = await videoStudio.waitForStandaloneTask(started.task.id, { intervalMs: 500, timeoutSeconds: 20 })
+  assert.equal(waited.timedOut, false, 'waitForStandaloneTask timed out')
+  const task = waited.task
+  assert.equal(task.status, 'failed')
+  assert.equal(task.error.code, 'video_static_output')
+  assert.equal(task.motion.static, true)
+  assert.equal(task.outputFile, '', 'a static result must not be marked as a deliverable outputFile')
+  assert.ok(task.outputPath.endsWith('.mp4'))
+  assert.equal(dirname(resolve(task.outputPath)), resolve(videoOut))
+  assert.equal(existsSync(task.outputPath), true, 'the rejected static file stays on disk for inspection')
+
+  const callsBefore = mock.state.videoContentCalls.length
+  const again = await videoStudio.getStandaloneTask(task.id)
+  assert.equal(again.status, 'failed')
+  assert.equal(again.error.code, 'video_static_output')
+  assert.equal(mock.state.videoContentCalls.length, callsBefore, 'a rejected static standalone result must not be downloaded again')
+  assert.equal(mock.state.videoCreates.length, 1, 'standalone rejection must not silently create another paid task')
 })
