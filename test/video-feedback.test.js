@@ -292,6 +292,59 @@ async function uploadFixturePng(videoStudio, projectId, name = 'storyboard.png')
   return uploaded
 }
 
+async function approvedThreeShotProject(videoStudio, title) {
+  const created = await videoStudio.createProject({ sessionId: SESSION, title, sourceText: SHORT_STORY, targetDuration: 15 })
+  assert.equal(created.shots.length, 3)
+  await videoStudio.approveScript({ projectId: created.id })
+  const board = await uploadFixturePng(videoStudio, created.id)
+  for (const shot of created.shots) {
+    await videoStudio.setShotImage({ projectId: created.id, shotId: shot.id, mediaId: board.media.id })
+  }
+  const approved = await videoStudio.approveImages({ projectId: created.id })
+  assert.equal(approved.stage, 'images_approved')
+  assert.equal(approved.shots.every(shot => shot.image.status === 'ready' && !shot.image.stale), true)
+  return approved
+}
+
+// Directly seed per-shot clip state to emulate: shot-1 ready, shot-2 failed, shot-3 in progress.
+// Only shot-2 has a (failed) task record; the in-progress shot is a leftover clip status without a
+// pending task record so waitForProjectClips only waits on the newly created retry task.
+async function seedFailedRetryState(videoStudio, projectId) {
+  const view = await videoStudio.getProject(projectId, { sync: false })
+  const [readyShot, failedShot, activeShot] = view.shots
+  const uploaded = await videoStudio.uploadMedia({ projectId, name: 'ready-clip.mp4', data: fixtures.mp4Bytes.toString('base64') })
+  assert.equal(uploaded.media.kind, 'video')
+  const project = videoStudio.getMutable(projectId)
+  const mutableShots = project.script.scenes.flatMap(scene => scene.shots)
+  const mutableOf = id => mutableShots.find(shot => shot.id === id)
+  const stamp = new Date().toISOString()
+  mutableOf(readyShot.id).clip = {
+    status: 'ready', taskRecordId: 'task-ready-1', mediaId: uploaded.media.id, mode: 'image_to_video',
+    prompt: readyShot.videoPrompt, error: '', stale: false, startedAt: stamp, finishedAt: stamp,
+  }
+  mutableOf(failedShot.id).clip = {
+    status: 'failed', taskRecordId: 'task-failed-2', mediaId: null, mode: 'image_to_video',
+    prompt: failedShot.videoPrompt, error: '视频生成失败', stale: false, startedAt: stamp,
+  }
+  mutableOf(activeShot.id).clip = {
+    status: 'in_progress', taskRecordId: 'task-active-3', mediaId: null, mode: 'image_to_video',
+    prompt: activeShot.videoPrompt, error: '', stale: false, startedAt: stamp,
+  }
+  project.tasks.push({
+    id: 'task-failed-2', shotId: failedShot.id, providerTaskId: 'prov-failed-2', status: 'failed', progress: 0,
+    deliveryStatus: null, model: 'muse-video-2.0', prompt: failedShot.videoPrompt, duration: failedShot.duration,
+    aspectRatio: '16:9', resolution: '720p', mode: 'image_to_video', estimatedCostUsd: 0.75,
+    createdAt: stamp, updatedAt: stamp, error: { code: 'video_generation_failed', message: 'mock provider failure' },
+    outcomeUnknown: false, downloadError: '', mediaId: null, outputFile: '', outputPath: '', downloadedAt: null,
+  })
+  await videoStudio.persist(project)
+  return { readyShot, failedShot, activeShot, readyMediaId: uploaded.media.id }
+}
+
+function clipState(shot) {
+  return { status: shot.clip.status, taskRecordId: shot.clip.taskRecordId, mediaId: shot.clip.mediaId, error: shot.clip.error }
+}
+
 // Decode a rendered video's first audio stream to mono 16-bit PCM and return its RMS (0..1).
 async function audioRms(videoPath, label) {
   const pcmPath = join(fixtures.dir, `audio-${label}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.pcm`)
@@ -1072,4 +1125,140 @@ test('generateImages plans every shot of a multi-shot project with a reference c
   }
   const approved = await videoStudio.approveImages({ projectId: created.id })
   assert.equal(approved.stage, 'images_approved')
+})
+
+test('failed clip retry: preview marks only the failed shot, generateClips creates one new provider task and wait downloads it (no shotIds and explicit shotIds)', async t => {
+  const { videoStudio, mock } = await setup(t)
+
+  // ----- flow 1: generateClips without shotIds retries only the failed shot -----
+  const p1 = await approvedThreeShotProject(videoStudio, 'Retry Failed Shot')
+  const seeded1 = await seedFailedRetryState(videoStudio, p1.id)
+  const before1 = await videoStudio.getProject(p1.id, { sync: false })
+  const readyBefore1 = clipState(before1.shots.find(shot => shot.id === seeded1.readyShot.id))
+  const failedBefore1 = clipState(before1.shots.find(shot => shot.id === seeded1.failedShot.id))
+  const activeBefore1 = clipState(before1.shots.find(shot => shot.id === seeded1.activeShot.id))
+  assert.deepEqual(readyBefore1, { status: 'ready', taskRecordId: 'task-ready-1', mediaId: seeded1.readyMediaId, error: '' })
+  assert.deepEqual(failedBefore1, { status: 'failed', taskRecordId: 'task-failed-2', mediaId: null, error: '视频生成失败' })
+  assert.deepEqual(activeBefore1, { status: 'in_progress', taskRecordId: 'task-active-3', mediaId: null, error: '' })
+
+  const preview = await videoStudio.previewProjectClips({ projectId: p1.id })
+  assert.deepEqual(preview.blockers, [])
+  assert.equal(preview.items.length, 3)
+  const previewOf = id => preview.items.find(item => item.shotId === id)
+  const readyItem = previewOf(seeded1.readyShot.id)
+  const failedItem = previewOf(seeded1.failedShot.id)
+  const activeItem = previewOf(seeded1.activeShot.id)
+  assert.equal(readyItem.action, 'skip', 'ready shot must be skipped')
+  assert.ok(readyItem.reasons.includes('existing-ready'))
+  assert.equal(activeItem.action, 'skip', 'in-progress shot must be skipped')
+  assert.ok(activeItem.reasons.includes('active-task'))
+  assert.equal(failedItem.action, 'generate', 'failed clip must be retryable')
+  assert.deepEqual(failedItem.reasons, [], 'failed clip must not carry readiness or active-task blockers')
+  assert.equal(failedItem.mode, 'image_to_video')
+  assert.equal(failedItem.duration, seeded1.failedShot.duration)
+  assert.equal(preview.totalDuration, seeded1.failedShot.duration, 'only the failed shot is planned for paid generation')
+  assert.ok(preview.totalEstimatedCostUsd > 0)
+  assert.equal(mock.state.videoCreates.length, 0, 'preview must not create provider tasks')
+
+  const createsBefore1 = mock.state.videoCreates.length
+  const started1 = await videoStudio.generateClips({ projectId: p1.id, confirmPaid: true })
+  assert.equal(mock.state.videoCreates.length, createsBefore1 + 1, 'exactly one NEW provider task must be created (shot-2 only)')
+  const newCreate1 = mock.state.videoCreates[createsBefore1]
+  assert.notEqual(newCreate1.taskId, 'prov-failed-2', 'retry must create a fresh provider task, not reuse the failed one')
+  assert.ok(newCreate1.utf8.includes(seeded1.failedShot.videoPrompt.slice(0, 24)), 'provider payload must carry the failed shot prompt')
+  const shot2Tasks1 = started1.tasks.filter(task => task.shotId === seeded1.failedShot.id)
+  assert.equal(shot2Tasks1.length, 2, 'failed task is kept as history and a new task is appended')
+  const newTask1 = shot2Tasks1.find(task => task.id !== 'task-failed-2')
+  assert.ok(newTask1, 'a new task record must be created for the failed shot')
+  assert.equal(newTask1.providerTaskId, newCreate1.taskId)
+  assert.equal(newTask1.prompt, seeded1.failedShot.videoPrompt)
+  assert.ok(['queued', 'in_progress', 'completed'].includes(newTask1.status))
+  const oldFailedTask1 = started1.tasks.find(task => task.id === 'task-failed-2')
+  assert.equal(oldFailedTask1.status, 'failed')
+  assert.equal(oldFailedTask1.providerTaskId, 'prov-failed-2', 'the old failed task record must stay untouched')
+  const startedShot2 = started1.shots.find(shot => shot.id === seeded1.failedShot.id)
+  assert.equal(startedShot2.clip.taskRecordId, newTask1.id)
+  assert.ok(['queued', 'in_progress', 'completed'].includes(startedShot2.clip.status))
+  assert.deepEqual(clipState(started1.shots.find(shot => shot.id === seeded1.readyShot.id)), readyBefore1, 'ready shot-1 must be untouched')
+  assert.deepEqual(clipState(started1.shots.find(shot => shot.id === seeded1.activeShot.id)), activeBefore1, 'in-progress shot-3 must be untouched')
+
+  const waited1 = await videoStudio.waitForProjectClips({ projectId: p1.id, intervalMs: 500, timeoutSeconds: 25 })
+  assert.equal(waited1.timedOut, false, 'waitForProjectClips timed out')
+  assert.equal(mock.state.videoCreates.length, createsBefore1 + 1, 'waiting must not submit additional provider tasks')
+  const doneShot2 = waited1.project.shots.find(shot => shot.id === seeded1.failedShot.id)
+  assert.equal(doneShot2.clip.status, 'ready', 'retried shot must finish downloading')
+  assert.ok(doneShot2.clip.mediaId)
+  const doneMedia = waited1.project.media.find(media => media.id === doneShot2.clip.mediaId)
+  assert.ok(doneMedia)
+  assert.equal(doneMedia.role, 'clip')
+  assert.ok(doneMedia.file.startsWith('clips/'))
+  assert.equal(existsSync(join(waited1.project.folder, doneMedia.file)), true)
+  const doneInfo = await probeMedia(join(waited1.project.folder, doneMedia.file))
+  assert.equal(doneInfo.hasVideo, true)
+  assert.equal(doneInfo.hasAudio, true)
+  const doneNewTask1 = waited1.project.tasks.find(task => task.id === newTask1.id)
+  assert.equal(doneNewTask1.status, 'completed')
+  assert.equal(doneNewTask1.providerTaskId, newCreate1.taskId)
+  assert.ok(doneNewTask1.outputFile)
+  assert.deepEqual(clipState(waited1.project.shots.find(shot => shot.id === seeded1.readyShot.id)), readyBefore1, 'ready shot-1 must stay untouched after wait/download')
+  assert.deepEqual(clipState(waited1.project.shots.find(shot => shot.id === seeded1.activeShot.id)), activeBefore1, 'in-progress shot-3 must stay untouched after wait/download')
+  assert.equal(
+    mock.state.videoContentCalls.filter(call => call.method === 'GET' && call.taskId === newCreate1.taskId).length,
+    1,
+    'the new provider task content must be downloaded exactly once',
+  )
+  assert.equal(
+    mock.state.videoContentCalls.filter(call => call.taskId === 'prov-failed-2').length,
+    0,
+    'the failed provider task must not be downloaded',
+  )
+  assert.equal(
+    mock.state.videoPolls.filter(call => call.taskId === 'prov-failed-2').length,
+    0,
+    'the failed provider task must not be re-polled',
+  )
+
+  // ----- flow 2: explicit shotIds:[shot-2] -----
+  const p2 = await approvedThreeShotProject(videoStudio, 'Retry Explicit Shot')
+  const seeded2 = await seedFailedRetryState(videoStudio, p2.id)
+  const before2 = await videoStudio.getProject(p2.id, { sync: false })
+  const readyBefore2 = clipState(before2.shots.find(shot => shot.id === seeded2.readyShot.id))
+  const activeBefore2 = clipState(before2.shots.find(shot => shot.id === seeded2.activeShot.id))
+  const explicitPreview = await videoStudio.previewProjectClips({ projectId: p2.id, shotIds: [seeded2.failedShot.id] })
+  assert.equal(explicitPreview.items.length, 1, 'preview with shotIds must only include the selected shot')
+  assert.equal(explicitPreview.items[0].shotId, seeded2.failedShot.id)
+  assert.equal(explicitPreview.items[0].action, 'generate')
+  assert.equal(explicitPreview.totalDuration, seeded2.failedShot.duration)
+  assert.equal(mock.state.videoCreates.length, createsBefore1 + 1, 'explicit preview must not create provider tasks')
+
+  const createsBefore2 = mock.state.videoCreates.length
+  const started2 = await videoStudio.generateClips({ projectId: p2.id, confirmPaid: true, shotIds: [seeded2.failedShot.id] })
+  assert.equal(mock.state.videoCreates.length, createsBefore2 + 1, 'explicit shotIds:[shot-2] must create exactly one provider task')
+  const newCreate2 = mock.state.videoCreates[createsBefore2]
+  assert.notEqual(newCreate2.taskId, 'prov-failed-2')
+  assert.ok(newCreate2.utf8.includes(seeded2.failedShot.videoPrompt.slice(0, 24)))
+  const shot2Tasks2 = started2.tasks.filter(task => task.shotId === seeded2.failedShot.id)
+  assert.equal(shot2Tasks2.length, 2)
+  const newTask2 = shot2Tasks2.find(task => task.id !== 'task-failed-2')
+  assert.ok(newTask2, 'explicit retry must create a new task record for the failed shot')
+  assert.equal(newTask2.providerTaskId, newCreate2.taskId)
+  assert.equal(started2.tasks.find(task => task.id === 'task-failed-2').status, 'failed')
+  assert.deepEqual(clipState(started2.shots.find(shot => shot.id === seeded2.readyShot.id)), readyBefore2, 'explicit shotIds must not touch the ready shot')
+  assert.deepEqual(clipState(started2.shots.find(shot => shot.id === seeded2.activeShot.id)), activeBefore2, 'explicit shotIds must not touch the in-progress shot')
+  assert.equal(started2.shots.find(shot => shot.id === seeded2.failedShot.id).clip.taskRecordId, newTask2.id)
+
+  const waited2 = await videoStudio.waitForProjectClips({ projectId: p2.id, intervalMs: 500, timeoutSeconds: 25 })
+  assert.equal(waited2.timedOut, false, 'waitForProjectClips (explicit shotIds) timed out')
+  assert.equal(mock.state.videoCreates.length, createsBefore2 + 1, 'explicit retry wait must not create extra provider tasks')
+  const explicitDone = waited2.project.shots.find(shot => shot.id === seeded2.failedShot.id)
+  assert.equal(explicitDone.clip.status, 'ready')
+  const explicitMedia = waited2.project.media.find(media => media.id === explicitDone.clip.mediaId)
+  assert.ok(explicitMedia)
+  assert.ok(explicitMedia.file.startsWith('clips/'))
+  assert.equal(existsSync(join(waited2.project.folder, explicitMedia.file)), true)
+  assert.equal(waited2.project.tasks.find(task => task.id === newTask2.id).status, 'completed')
+  assert.equal(waited2.project.tasks.find(task => task.id === 'task-failed-2').status, 'failed')
+  assert.deepEqual(clipState(waited2.project.shots.find(shot => shot.id === seeded2.readyShot.id)), readyBefore2)
+  assert.deepEqual(clipState(waited2.project.shots.find(shot => shot.id === seeded2.activeShot.id)), activeBefore2)
+  assertNoSecrets(waited2.project, 'explicit retry project')
 })

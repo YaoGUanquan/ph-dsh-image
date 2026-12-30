@@ -2417,6 +2417,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
       const draftRef = useRef(null)
       const draftDirtyRef = useRef(false)
       const draftProjectRef = useRef('')
+      const clipPreviewSigRef = useRef('')
       const [playhead, setPlayhead] = useState(0)
       const [playing, setPlaying] = useState(false)
       const [selectedClipId, setSelectedClipId] = useState('')
@@ -2457,11 +2458,27 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
       const assetProjectId = project && project.id ? project.id : ''
       const timelineSignature = phTimelineSignature(assetTimeline)
 
+      function clipStateSignature(source) {
+        if (!source) return ''
+        const shots = Array.isArray(source.shots) ? source.shots : []
+        const tasks = Array.isArray(source.tasks) ? source.tasks : []
+        return JSON.stringify({
+          id: source.id || '',
+          shots: shots.map(shot => [shot.id, shot.clip && shot.clip.status, shot.clip && shot.clip.mediaId, shot.clip && shot.clip.stale, shot.clip && shot.clip.taskRecordId]),
+          tasks: tasks.map(task => [task.id, task.status, task.progress, task.outputFile || '']),
+        })
+      }
+
       function applyProject(next, options) {
         if (!next || typeof next !== 'object') return
         const opts = options || {}
         projectRef.current = next
         setProject(next)
+        const nextClipSig = clipStateSignature(next)
+        if (clipPreviewSigRef.current && clipPreviewSigRef.current !== nextClipSig) {
+          clipPreviewSigRef.current = ''
+          setClipPreview(null)
+        }
         const nextDraft = next.script ? cloneJson(next.script) : null
         if (!nextDraft) {
           draftRef.current = null
@@ -4174,16 +4191,19 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
 
       function changeClipMode(value) {
         setClipMode(value)
+        clipPreviewSigRef.current = ''
         setClipPreview(null)
       }
 
       function changeReferenceVideo(value) {
         setReferenceVideoMediaId(value)
+        clipPreviewSigRef.current = ''
         setClipPreview(null)
       }
 
       function changeLastFrame(value) {
         setLastFrameMediaId(value)
+        clipPreviewSigRef.current = ''
         setClipPreview(null)
       }
 
@@ -4191,6 +4211,7 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         await run('preview', async () => {
           setNotice('')
           const value = await api('video.project.previewClips', clipRequestParams())
+          clipPreviewSigRef.current = clipStateSignature(projectRef.current)
           setClipPreview(value)
           if (value.blockers && value.blockers.length) {
             setNotice('预估完成，但存在阻塞项：' + value.blockers.join('；'))
@@ -4202,28 +4223,31 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         })
       }
 
-      async function handleGenerateClips() {
+      async function handleGenerateClips(onlyShotIds) {
         if (busy) return
         setError('')
-        let preview = clipPreview
-        if (!preview) {
-          setBusy('previewForPay')
-          try {
-            preview = await api('video.project.previewClips', clipRequestParams())
-            setClipPreview(preview)
-          } catch (previewError) {
-            setBusy('')
-            setError(messageOf(previewError))
-            return
-          }
+        const targetShotIds = Array.isArray(onlyShotIds) && onlyShotIds.length ? onlyShotIds : null
+        const params = Object.assign({}, clipRequestParams(), targetShotIds ? { shotIds: targetShotIds } : {})
+        let preview
+        setBusy('previewForPay')
+        try {
+          // Always recompute before payment confirmation so a failed/expired/active
+          // shot state change can never reuse a stale preview or stale count.
+          preview = await api('video.project.previewClips', params)
+          clipPreviewSigRef.current = clipStateSignature(projectRef.current)
+          setClipPreview(preview)
+        } catch (previewError) {
           setBusy('')
+          setError(messageOf(previewError))
+          return
         }
+        setBusy('')
         if (preview.blockers && preview.blockers.length) {
           setError('无法生成视频：' + preview.blockers.join('；'))
           return
         }
         if (!(preview.items || []).some(item => item.action === 'generate')) {
-          setError('没有需要生成的镜头：请先确认脚本与分镜图，并检查所选模式需要的素材。')
+          setNotice('没有需要重新生成的镜头：已就绪、正在生成或等待下载的镜头会自动跳过；只有失败、已过期或未生成的镜头会重新提交。')
           return
         }
         const cost = Number(preview.totalEstimatedCostUsd || 0).toFixed(2)
@@ -4232,8 +4256,9 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         if (!ok) return
         await run('clips', async () => {
           setNotice('')
-          const next = await api('video.project.generateClips', Object.assign({}, clipRequestParams(), { confirmPaid: true, wait: false }))
+          const next = await api('video.project.generateClips', Object.assign({}, params, { confirmPaid: true, wait: false }))
           applyProject(next)
+          clipPreviewSigRef.current = ''
           setClipPreview(null)
           setNotice('已调用视频模型并创建生成任务（按 new-api 计费）；多个镜头会并行提交，可点击“等待全部完成”或稍等自动同步查看进度，完成后在本机按时间线合并/渲染成片。')
         })
@@ -4868,7 +4893,8 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
         const scriptApproved = Boolean(approvals.scriptAt)
         const imagesApproved = Boolean(approvals.imagesAt)
         const preview = clipPreview
-        const blockedByPreview = Boolean(preview && ((preview.blockers && preview.blockers.length) || !(preview.items || []).some(item => item.action === 'generate')))
+        const failedShots = shots.filter(shot => shot.clip && (shot.clip.status === 'failed' || shot.clip.status === 'cancelled'))
+        const failedShotIds = failedShots.map(shot => shot.id)
         return h('details', { className: 'phvid-card', open: imagesApproved || stageKey === 'clips_in_progress' || stageKey === 'clips_ready' },
           h('summary', { className: 'phvid-summary' }, '③ 视频片段（调用视频模型，按 new-api 计费）',
             (!scriptApproved || !imagesApproved) ? h('span', { className: 'phvid-badge warn' }, '需先确认脚本与分镜图') : h('span', { className: 'phvid-badge ok' }, '可生成'),
@@ -4887,7 +4913,8 @@ details.phvid-card>*:not(summary){margin-left:10px;margin-right:10px}
             changeReferenceVideo, { disabled: Boolean(busy) }) : null,
           h('div', { className: 'phvid-row', style: { marginTop: '8px' } },
             h('button', { className: 'phimg-btn', type: 'button', onClick: handlePreviewClips, disabled: Boolean(busy) }, busy === 'preview' ? '预估中…' : '预估视频费用'),
-            h('button', { className: 'phimg-btn phimg-btn-primary', type: 'button', onClick: handleGenerateClips, disabled: Boolean(busy) || blockedByPreview, title: '会先显示费用预估并确认，只有明确同意后才会调用视频模型（按 new-api 计费）' }, busy === 'clips' ? '提交中…' : '生成视频片段（会调用 new-api 并计费）'),
+            h('button', { className: 'phimg-btn phimg-btn-primary', type: 'button', onClick: () => handleGenerateClips(), disabled: Boolean(busy), title: '每次点击都会重新计算还能生成哪些镜头（失败/过期/未生成），已就绪和生成中的自动跳过；确认费用后才会调用视频模型' }, busy === 'clips' ? '提交中…' : '生成/重试可生成的片段（会调用 new-api 并计费）'),
+            failedShotIds.length ? h('button', { className: 'phimg-btn', type: 'button', onClick: () => handleGenerateClips(failedShotIds), disabled: Boolean(busy), title: '只重新提交失败或已取消的镜头，不会重跑已就绪或正在生成的镜头' }, busy === 'previewForPay' ? '检查中…' : '重试失败镜头（' + failedShotIds.length + '）') : null,
             h('button', { className: 'phimg-btn', type: 'button', onClick: handleWaitClips, disabled: Boolean(busy) }, busy === 'waitClips' ? '等待中…' : '等待全部完成'),
             h('button', { className: 'phimg-btn', type: 'button', onClick: refreshProject, disabled: Boolean(busy) }, '刷新进度'),
           ),
