@@ -104,6 +104,7 @@ function methodMap(studio, video, updates) {
     'video.project.create': async body => video.createProject(body),
     'video.project.rename': async body => video.renameProject(body),
     'video.project.relocate': async body => video.relocateProject(body),
+    'video.project.setType': async body => video.setProjectVideoType(body),
     'video.project.delete': async body => video.deleteProject(body),
     'video.project.get': async body => video.getProject(body.projectId, { sync: body.sync !== false }),
     'video.project.saveScript': async body => video.saveScript(body),

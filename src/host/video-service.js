@@ -56,10 +56,12 @@ import {
   compileVideoPrompt,
   findShot,
   listShots,
+  normalizeStyle,
   normalizeScript,
   RESOLUTIONS,
   sceneForShot,
 } from './video-script.js'
+import { getVideoType, listVideoTypes, videoTypeStyle } from './video-types.js'
 
 const require = createRequire(import.meta.url)
 const TASK_LIMIT = 200
@@ -212,6 +214,7 @@ function defaultProject({ id, title, sessionId, folder, outputDir }) {
     outputDir,
     managedFolder: false,
     targetDuration: null,
+    videoType: '',
     referenceAssets: {},
     createdAt: stamp,
     updatedAt: stamp,
@@ -422,6 +425,7 @@ export class VideoStudio {
 
   normalizeLoadedProject(raw) {
     const project = { ...defaultProject({ id: raw.id, title: raw.title || '未命名视频', sessionId: raw.sessionId || '', folder: raw.folder, outputDir: raw.outputDir || dirname(raw.folder || '') }), ...raw }
+    project.videoType = getVideoType(raw.videoType)?.id || ''
     project.edit = normalizeEdit(raw.edit)
     project.approvals = { scriptAt: raw.approvals?.scriptAt || null, imagesAt: raw.approvals?.imagesAt || null }
     project.tasks = Array.isArray(raw.tasks) ? raw.tasks.slice(-TASK_LIMIT) : []
@@ -460,8 +464,22 @@ export class VideoStudio {
     const runtimePrice = this.settings()?.videoPricePerSecond || 0.15
     const readyImages = rows.filter(row => row.image.status === 'ready' && !row.image.stale).length
     const readyClips = rows.filter(row => row.clip.status === 'ready' && row.clip.mediaId).length
+    const videoType = getVideoType(view.videoType)
     return {
       ...view,
+      videoType: videoType ? videoType.id : '',
+      videoTypeLabel: videoType ? videoType.label : '通用',
+      videoTypeInfo: videoType
+        ? {
+            id: videoType.id,
+            label: videoType.label,
+            description: videoType.description,
+            aspectRatio: videoType.aspectRatio,
+            resolution: videoType.resolution,
+            suggestedDuration: videoType.suggestedDuration,
+            voiceGuide: videoType.voiceGuide,
+          }
+        : null,
       shots: rows,
       stage: computeStage(view),
       timeline: this.buildTimelineView(view, mediaUrlById),
@@ -784,11 +802,21 @@ export class VideoStudio {
     await this.ensureProjectDirs(folder)
     const project = defaultProject({ id, title, sessionId, folder, outputDir })
     project.managedFolder = managedFolder
-    project.styleDefaults = {
-      aspectRatio: ASPECT_RATIOS.includes(input.aspectRatio) ? input.aspectRatio : (settings.videoDefaultAspect || '16:9'),
-      resolution: RESOLUTIONS.includes(input.resolution) ? input.resolution : (settings.videoDefaultResolution || '1080p'),
+    const rawVideoType = text(input.videoType ?? input.type ?? input.projectType, 120)
+    const videoType = rawVideoType ? getVideoType(rawVideoType) : null
+    if (rawVideoType && !videoType) {
+      fail('INVALID_REQUEST', `未知的视频类型「${rawVideoType}」。可用类型：${listVideoTypes().map(item => `${item.label}(${item.id})`).join('、')}`)
     }
-    const requestedTarget = Number(input.targetDuration ?? input.duration)
+    project.videoType = videoType ? videoType.id : ''
+    project.styleDefaults = {
+      aspectRatio: ASPECT_RATIOS.includes(input.aspectRatio)
+        ? input.aspectRatio
+        : (videoType?.aspectRatio || settings.videoDefaultAspect || '16:9'),
+      resolution: RESOLUTIONS.includes(input.resolution)
+        ? input.resolution
+        : (videoType?.resolution || settings.videoDefaultResolution || '1080p'),
+    }
+    const requestedTarget = Number(input.targetDuration ?? input.duration ?? (videoType?.suggestedDuration || NaN))
     project.targetDuration = Number.isFinite(requestedTarget) ? Math.min(900, Math.max(4, Math.round(requestedTarget))) : null
     project.sourceText = text(input.sourceText, 180000)
     project.script = autoScript({
@@ -797,6 +825,8 @@ export class VideoStudio {
       aspectRatio: project.styleDefaults.aspectRatio,
       resolution: project.styleDefaults.resolution,
       targetDuration: project.targetDuration || undefined,
+      videoType: videoType?.id || '',
+      style: videoType ? videoTypeStyle(videoType) : undefined,
     })
     for (const { shot } of listShots(project.script)) Object.assign(shot, emptyShotState())
     project.script.sourceText = project.sourceText
@@ -1005,6 +1035,8 @@ export class VideoStudio {
       id: row.id,
       title: row.title,
       sessionId: row.sessionId,
+      videoType: row.videoType || '',
+      videoTypeLabel: row.videoTypeLabel || '通用',
       folder: row.folder,
       managedFolder: row.managedFolder === true,
       createdAt: row.createdAt,
@@ -1047,6 +1079,14 @@ export class VideoStudio {
     return await this.withProject(projectId, async project => {
       const aspectRatio = project.script?.style?.aspectRatio || project.styleDefaults.aspectRatio
       const resolution = project.script?.style?.resolution || project.styleDefaults.resolution
+      const scriptTypeRaw = input.videoType ?? (input.script && typeof input.script === 'object' ? input.script.videoType : undefined)
+      const rawVideoType = text(scriptTypeRaw || project.videoType || '', 120)
+      const videoType = rawVideoType ? getVideoType(rawVideoType) : null
+      if (rawVideoType && !videoType) {
+        fail('INVALID_REQUEST', `未知的视频类型「${rawVideoType}」。可用类型：${listVideoTypes().map(item => `${item.label}(${item.id})`).join('、')}`)
+      }
+      const typeStyle = videoType ? videoTypeStyle(videoType) : null
+      const typeId = videoType ? videoType.id : ''
       const requestedTarget = Number(input.targetDuration ?? (input.script ? NaN : project.targetDuration))
       const targetDuration = Number.isFinite(requestedTarget) ? Math.min(900, Math.max(4, Math.round(requestedTarget))) : null
       let script = input.script && typeof input.script === 'object'
@@ -1054,6 +1094,8 @@ export class VideoStudio {
           title: input.title || project.title,
           aspectRatio,
           resolution,
+          fallbackStyle: typeStyle,
+          videoType: typeId,
         })
         : autoScript({
           title: input.title || project.title,
@@ -1061,6 +1103,8 @@ export class VideoStudio {
           aspectRatio,
           resolution,
           targetDuration: targetDuration || undefined,
+          videoType: typeId,
+          style: typeStyle || undefined,
         })
       if (input.script && targetDuration) script = adaptScriptToTarget(script, targetDuration)
       if (!script.sourceText && typeof input.sourceText === 'string') script.sourceText = text(input.sourceText, 180000)
@@ -1080,6 +1124,7 @@ export class VideoStudio {
       this.attachStates(project, script)
       assertScriptShape(script)
       project.script = script
+      project.videoType = typeId
       if (targetDuration) project.targetDuration = targetDuration
       if (!project.script.characters.length) this.autoFillMainCharacter(project)
       project.sourceText = script.sourceText || project.sourceText
@@ -1090,6 +1135,48 @@ export class VideoStudio {
       const before = project.edit.clips.length
       project.edit.clips = project.edit.clips.filter(clip => !clip.shotId || shotIds.has(clip.shotId))
       if (project.edit.clips.length !== before) project.edit.revision += 1
+      await this.persist(project)
+      return this.publicProject(project)
+    })
+  }
+
+  // 切换项目的内置视频类型；默认同时把该类型的风格模板套用到脚本并重编译提示词。
+  async setProjectVideoType(input = {}) {
+    return await this.withProject(input.projectId, async project => {
+      const rawType = text(input.videoType ?? input.type, 120)
+      const videoType = rawType ? getVideoType(rawType) : null
+      if (rawType && !videoType) {
+        fail('INVALID_REQUEST', `未知的视频类型「${rawType}」。可用类型：${listVideoTypes().map(item => `${item.label}(${item.id})`).join('、')}`)
+      }
+      const oldTypeId = project.videoType || ''
+      const nextTypeId = videoType ? videoType.id : ''
+      const applyStyle = input.applyStyle !== false
+      const typeChanged = oldTypeId !== nextTypeId
+      project.videoType = nextTypeId
+      if (project.script && (typeChanged || (applyStyle && videoType))) {
+        const oldStyle = project.script.style || {}
+        if (applyStyle && videoType) {
+          const nextStyle = normalizeStyle(videoTypeStyle(videoType))
+          project.styleDefaults = {
+            aspectRatio: videoType.aspectRatio,
+            resolution: videoType.resolution,
+          }
+          project.script.style = nextStyle
+          for (const { shot } of listShots(project.script)) {
+            if (!shot.lighting || shot.lighting === oldStyle.lighting) shot.lighting = nextStyle.lighting
+            if (!shot.lens || shot.lens === oldStyle.lens) shot.lens = nextStyle.lens
+          }
+        }
+        if (videoType) project.script.videoType = videoType.id
+        else delete project.script.videoType
+        compilePromptsForScript(project.script)
+        for (const { shot } of listShots(project.script)) {
+          if (shot.image.prompt && shot.image.prompt !== buildShotImagePrompt(shot, project.script)) shot.image.stale = true
+          if (shot.clip.prompt && shot.clip.prompt !== buildShotVideoPrompt(shot, project.script, { mode: shot.clip.mode || 'image_to_video' })) shot.clip.stale = true
+        }
+        this.clearApprovals(project)
+      }
+      if (project.script && !videoType) delete project.script.videoType
       await this.persist(project)
       return this.publicProject(project)
     })
@@ -3405,6 +3492,7 @@ export class VideoStudio {
     return {
       ffmpeg: tools,
       projects: this.projects.size,
+      videoTypes: listVideoTypes(),
     }
   }
 

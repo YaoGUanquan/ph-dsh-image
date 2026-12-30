@@ -1808,3 +1808,93 @@ test('project list can include all conversations and relocateProject moves files
   busyProject.tasks.push({ id: 'task-active', shotId: null, status: 'in_progress', createdAt: new Date().toISOString() })
   await expectError(() => videoStudio.relocateProject({ projectId: project.id, folder: join(home, 'blocked') }), 'PROJECT_BUSY')
 })
+
+test('video types drive createProject style/duration and setProjectVideoType reapplies the style template', async t => {
+  const { videoStudio } = await setup(t)
+  const typed = await videoStudio.createProject({
+    sessionId: SESSION,
+    title: '带货测试',
+    sourceText: SHORT_STORY,
+    videoType: '带货视频',
+  })
+  assert.equal(typed.videoType, 'ecommerce')
+  assert.equal(typed.videoTypeLabel, '带货视频')
+  assert.equal(typed.videoTypeInfo.label, '带货视频')
+  assert.match(typed.videoTypeInfo.voiceGuide, /旁白/)
+  assert.equal(typed.script.videoType, 'ecommerce')
+  assert.equal(typed.targetDuration, 25)
+  assert.equal(typed.styleDefaults.aspectRatio, '9:16')
+  assert.equal(typed.script.style.aspectRatio, '9:16')
+  assert.match(typed.script.style.visualStyle, /商业广告/)
+  assert.equal(typed.shots.reduce((sum, shot) => sum + shot.duration, 0), 25)
+  for (const shot of typed.shots) {
+    assert.ok(shot.imagePrompt.includes('【视频类型】带货视频'))
+    assert.ok(shot.videoPrompt.includes('【视频类型】带货视频'))
+    assert.ok(shot.imagePrompt.includes('商业广告'))
+  }
+
+  const overridden = await videoStudio.createProject({
+    sessionId: SESSION,
+    title: '短剧覆盖',
+    sourceText: SHORT_STORY,
+    videoType: '短剧',
+    aspectRatio: '16:9',
+    targetDuration: 30,
+  })
+  assert.equal(overridden.videoType, 'short_drama')
+  assert.equal(overridden.styleDefaults.aspectRatio, '16:9')
+  assert.equal(overridden.script.style.aspectRatio, '16:9')
+  assert.equal(overridden.targetDuration, 30)
+  assert.match(overridden.script.style.visualStyle, /影视剧/)
+
+  await expectError(
+    () => videoStudio.createProject({ sessionId: SESSION, title: '无类型', sourceText: SHORT_STORY, videoType: '不存在的类型' }),
+    'INVALID_REQUEST',
+    /未知的视频类型/,
+  )
+  const listed = videoStudio.listProjects(SESSION).find(row => row.id === typed.id)
+  assert.equal(listed.videoType, 'ecommerce')
+  assert.equal(listed.videoTypeLabel, '带货视频')
+
+  const plain = await videoStudio.createProject({ sessionId: SESSION, title: '通用项目', sourceText: SHORT_STORY })
+  assert.equal(plain.videoType, '')
+  assert.equal(plain.videoTypeInfo, null)
+  assert.equal('videoType' in plain.script, false)
+  assert.equal(plain.script.style.visualStyle.includes('商业广告'), false)
+  const mutable = videoStudio.getMutable(plain.id)
+  const shot0 = mutable.script.scenes[0].shots[0]
+  shot0.image = { ...shot0.image, status: 'ready', prompt: shot0.imagePrompt, stale: false, file: 'images/fake.png' }
+  mutable.approvals.scriptAt = new Date().toISOString()
+  mutable.approvals.imagesAt = new Date().toISOString()
+  await videoStudio.persist(mutable)
+  const applied = await videoStudio.setProjectVideoType({ projectId: plain.id, videoType: '搞怪短视频' })
+  assert.equal(applied.videoType, 'funny_short')
+  assert.equal(applied.videoTypeLabel, '搞怪短视频')
+  assert.equal(applied.script.videoType, 'funny_short')
+  assert.match(applied.script.style.visualStyle, /夸张搞怪/)
+  assert.equal(applied.styleDefaults.aspectRatio, '9:16')
+  assert.ok(applied.shots.every(shot => shot.imagePrompt.includes('【视频类型】搞怪短视频')))
+  assert.ok(applied.shots.every(shot => shot.videoPrompt.includes('【视频类型】搞怪短视频')))
+  assert.equal(applied.approvals.scriptAt, null)
+  assert.equal(applied.approvals.imagesAt, null)
+  assert.equal(applied.shots[0].image.stale, true)
+
+  // applyStyle:false keeps the custom style fields but switches the type label and prompt genre note.
+  const labelOnly = await videoStudio.setProjectVideoType({ projectId: plain.id, videoType: '知识口播', applyStyle: false })
+  assert.equal(labelOnly.videoType, 'knowledge')
+  assert.equal(labelOnly.videoTypeInfo.label, '知识口播')
+  assert.match(labelOnly.script.style.visualStyle, /夸张搞怪/)
+  assert.ok(labelOnly.shots.every(shot => shot.imagePrompt.includes('【视频类型】知识口播')))
+
+  const cleared = await videoStudio.setProjectVideoType({ projectId: plain.id, videoType: '', applyStyle: true })
+  assert.equal(cleared.videoType, '')
+  assert.equal(cleared.videoTypeInfo, null)
+  assert.equal('videoType' in cleared.script, false)
+  assert.match(cleared.script.style.visualStyle, /夸张搞怪/)
+  assert.ok(cleared.shots.every(shot => shot.imagePrompt.includes('【视频类型】') === false))
+  await expectError(
+    () => videoStudio.setProjectVideoType({ projectId: plain.id, videoType: '不存在' }),
+    'INVALID_REQUEST',
+    /未知的视频类型/,
+  )
+})

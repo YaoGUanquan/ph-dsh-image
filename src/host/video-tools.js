@@ -42,6 +42,7 @@ function projectSummary(project) {
   const lines = []
   lines.push(`项目 ${project.id}「${project.title}」阶段：${project.stage}`)
   lines.push(`项目文件夹：${project.folder}`)
+  lines.push(`视频类型：${project.videoTypeInfo ? project.videoTypeInfo.label : '通用（未选择内置类型）'}`)
   lines.push(`镜头 ${project.summary.shotCount} 个，图片就绪 ${project.summary.readyImages}，视频片段就绪 ${project.summary.readyClips}；脚本${project.approvals.scriptAt ? '已' : '未'}确认，分镜图${project.approvals.imagesAt ? '已' : '未'}确认。`)
   if (Array.isArray(project.warnings) && project.warnings.length) {
     lines.push('一致性提醒：' + project.warnings.join(' '))
@@ -213,7 +214,7 @@ export function registerVideoTools(ctx, studio, video, ready = Promise.resolve()
   disposers.push(ctx.tools.register({
     name: 'video_project',
     description: [
-      'Create and drive a staged video project in a new project folder under the configured video output folder: editable script -> user approves script -> generate storyboard images -> user approves images -> estimate cost -> user approves paid clip generation (muse-video-2.0, each shot 4-30s) -> stitch/render -> final MP4 in the project final folder. Action="list" returns projects from ALL conversations (marked 其他对话 when created in another conversation).',
+      'Create and drive a staged video project in a new project folder under the configured video output folder: editable script -> user approves script -> generate storyboard images -> user approves images -> estimate cost -> user approves paid clip generation (muse-video-2.0, each shot 4-30s) -> stitch/render -> final MP4 in the project final folder. Action="list" returns projects from ALL conversations (marked 其他对话 when created in another conversation). Pass videoType to create or set_type to choose a built-in video content type: 带货视频(ecommerce) / 真人带货视频(live_ecommerce) / 短剧(short_drama) / 搞怪短视频(funny_short) / 知识口播(knowledge) / 生活Vlog(lifestyle_vlog) / 美食探店(food_explore) / 情感治愈短片(emotional_healing) / 动画小剧场(animation_short); the type sets the style template (visual style, palette, lighting, lens, film, negative, continuity), default aspect ratio/resolution/suggested duration and genre guidance in image/video prompts, so choose it before writing the script and keep later storyboard images and clips in that type look. action="set_type" switches an existing project and (applyStyle=true by default) reapplies the type template and recompiles prompts.',
       'When the user gives a novel/story: call action="create" with sourceText and optional targetDuration (for example 15 -> three ~5s shots). Omit folder unless the user explicitly asks for a custom project location: a fresh folder is then created under the configured video output folder (settings). Each project can be renamed with action="rename", moved with action="relocate" (toDefaultLocation=true to move under the configured video output folder, or folder="/absolute/path" to move to a specific empty/new folder; files move with it), or deleted with action="delete" + confirmDelete=true. Then improve the script with your own reasoning and call action="save_script" with a structured script (style: visualStyle/colorPalette/lighting/lens/film/aspectRatio/resolution/negative/continuity; characters; scenes[].location/timeOfDay/shots[] with title, summary, duration 4-30, shotSize, cameraMovement, lens, subjectAction, performance, lighting, vfx, sound, dialogue, transition, imagePrompt, videoPrompt). Write prompts like a senior VFX artist: exact shot size/lens/camera move, performance, lighting, physically correct particles/fluids/fire/smoke, continuity and exclusions. Users usually describe effects in simple words (魔法阵/剑气/雷电/粒子/镜头高级一点): the backend already has a built-in VFX and camera-language catalog. Call action="vfx_catalog" (optional query/category) to get detailed case fragments, and put the returned vfx/camera text into the shot; even if you only write a short phrase like vfx:"魔法阵" or cameraMovement:"环绕", save_script auto-expands it to the full senior-VFX description. Characters: if the user mentions a 主角/角色 or supplies a character image from the conversation, get the image ID from image_assets and pass characterAssetIds/characterName/characterDescription to create, or call action="add_character" with referenceAssetId (or referenceMediaId) later; the project workspace is updated live for the user. The character reference image is then used as the source for image edit/generation to create each storyboard keyframe (generate_images), and the approved storyboard keyframe becomes @Image1 for video generation. Include @Image1 / @Video1 references as required by the mode. Then show the script to the user; NEVER call approve_script/approve_images on your own judgement—only after the user explicitly confirms that stage.',
       'After script approval call generate_images (wait defaults true) — if a character/reference image is set, it automatically uses image edit/generation to refine each storyboard image from that reference; pass useReference:false to use text-to-image only. After the user explicitly approves the generated images call approve_images. Call preview_clips and present duration/cost to the user; only call generate_clips with confirmPaid=true after explicit approval of the paid generation. Long videos are already split into multiple 4-30s shots (use set_duration to re-plan to a total duration); generate_clips creates the shot tasks in parallel. When a provider task explicitly fails, the plugin automatically re-submits that failed shot up to 2 times by default (autoRetries 0-5, non-retryable content-policy/auth errors excepted); the operator only waits for the result. wait_clips downloads all successful shots; if auto retries are exhausted, report the error and only retry manually after user confirmation (generate_clips with shotIds of failed shots; the workbench also has a "重试失败镜头" button). Then render merges them before editing. For dialogue-driven editing, call action="edit" with operations: trim {op:"trim",clipId,start,duration}, split_clip {op:"split_clip",clipId,at} where at is the clip-local OUTPUT time in seconds, speed {op:"speed",clipId,rate}, set_clip_audio {clipId,volume,muted} (native audio generated with the clip; no TTS needed), remove_clip {op:"remove_clip",clipId}, reorder_clips {op:"reorder_clips",clipIds:[...all ids in order]}, add_clip {op:"add_clip",mediaId,insertAt?}, replace_clip {op:"replace_clip",clipId,mediaId}, reset_timeline, set_transition {type:"none"|"fade",duration,color}, add_audio {mediaId,kind:"voiceover"|"bgm"|"sfx",start,volume,loop}, update_audio {trackId,...}, remove_audio {trackId}, set_subtitles {cues:[{start,end,text}] | fromScript:true | enabled:false}, set_output {resolution,aspectRatio,fps}. Rendering is local and free; edit renders by default (render:false to only change the timeline). Use action="extract_frame" to export a still frame from a clip at a clip-local time (or mediaId+source time) as a PNG; use action="timeline_assets" to generate filmstrip thumbnails and audio waveform images for the visual timeline. project.timeline always contains computed clip offsets/durations/URLs. Voice-over/TTS is optional: clips may already contain their own generated/native audio and render preserves it; only call voiceover when the user wants an extra spoken track.',
       'Consistency guarantee (art style + characters + scenes): write the script with ONE unified global style.visualStyle; do not put conflicting style words in individual shot prompts (e.g. one shot photorealistic, another anime). Before generating storyboard images, EVERY named character in the script must have a reference image bound via add_character referenceAssetId (a generated character-sheet image asset) or referenceMediaId; characters without a reference trigger a consistency warning and are likely to drift. generate_images automatically appends a global art-style lock, a per-shot character lock and a scene/location lock to every image prompt, attaches each shot\'s relevant character references plus any explicit referenceMediaId (product/reference photo), and composes multiple references side by side into one reference sheet instead of dropping references. Avoid useReference:false when characters have references unless the user explicitly asks for it. Scene continuity: each scene carries title/location/timeOfDay/summary; all shots in one scene keep the same location layout, props, time of day, weather and lighting, and a scene switch uses only the new scene\'s elements. Video prompts inherit the same style/character/scene locks. Scene-first duration planning: one scene normally becomes ONE complete clip, lengthened as needed up to 30s (e.g. a 25s scene is generated as one 25s video), then scene clips are concatenated; targetDuration distributes 4-30s per shot proportionally to content instead of forcing equal 5s chunks. Only when a scene/action cannot fit in 30s does the planner split it into explicit continuation shots marked continuationOf (title "（续）"), whose prompts require continuing the previous action instead of starting over, and the boundary from a shot to its continuation is forced to a seamless hard cut. First/last-frame mode (first_last) is NOT a global default: unrelated shots/scenes would morph between unrelated keyframes; keep image_to_video as the default and use first_last only for continuation shots when chaining is needed. Transition fields: each shot\'s transition applies to the boundary after it: 硬切/cut -> hard cut; 溶解/叠化/交叉/淡入淡出/dissolve/cross -> true cross-dissolve overlap (duration from e.g. "溶解 0.6s", audio also crossfades); 黑场/白场/经纯色/fade -> fade through black/white. set_transition accepts type none|fade|dissolve; set_transition {useScript:true} restores script-driven per-shot transitions.',
@@ -225,7 +226,7 @@ export function registerVideoTools(ctx, studio, video, ready = Promise.resolve()
       properties: {
         action: {
           type: 'string',
-          enum: ['list', 'get', 'create', 'rename', 'relocate', 'delete', 'save_script', 'set_duration', 'compile_prompts', 'approve_script', 'generate_images', 'approve_images', 'add_character', 'preview_clips', 'generate_clips', 'wait_clips', 'upload_media', 'set_shot_image', 'extract_frame', 'timeline_assets', 'vfx_catalog', 'voiceover', 'edit', 'render'],
+          enum: ['list', 'get', 'create', 'rename', 'relocate', 'set_type', 'delete', 'save_script', 'set_duration', 'compile_prompts', 'approve_script', 'generate_images', 'approve_images', 'add_character', 'preview_clips', 'generate_clips', 'wait_clips', 'upload_media', 'set_shot_image', 'extract_frame', 'timeline_assets', 'vfx_catalog', 'voiceover', 'edit', 'render'],
           description: 'Project workflow action.',
         },
         projectId: { type: 'string', description: 'Project ID (vid-...) returned by create/list.' },
@@ -233,6 +234,8 @@ export function registerVideoTools(ctx, studio, video, ready = Promise.resolve()
         sourceText: { type: 'string', description: 'Original novel/story text for create or save_script.' },
         folder: { type: 'string', description: 'For create: optional custom absolute project folder (use ~ for home); only pass it when the user explicitly requests a custom location, otherwise omit so the configured video output directory from settings is used. For relocate: the exact destination folder (must not exist or be empty); all materials and final video go in configured subfolders inside it.' },
         toDefaultLocation: { type: 'boolean', description: 'For relocate: move the project folder under the configured default video output directory from settings (a fresh subfolder is created there).' },
+        videoType: { type: 'string', description: 'Built-in video content type for create or set_type; accepts the id or Chinese label: 带货视频(ecommerce) / 真人带货视频(live_ecommerce) / 短剧(short_drama) / 搞怪短视频(funny_short) / 知识口播(knowledge) / 生活 Vlog(lifestyle_vlog) / 美食探店(food_explore) / 情感治愈短片(emotional_healing) / 动画小剧场(animation_short). Omit or pass empty string for 通用 (default film style). The type drives style/aspect/duration/genre prompt guidance; follow its voiceGuide for TTS roles.' },
+        applyStyle: { type: 'boolean', description: 'For set_type: apply the video type style template to the script and recompile prompts (default true). Set false to change only the type label without touching the script style.' },
         targetDuration: { type: 'number', description: 'Optional total video duration in seconds (4-900). create/save_script/set_duration split or merge shots into 4-30s pieces and distribute the total duration evenly (e.g. 15 -> 3 x 5s).' },
         characterName: { type: 'string', description: 'Main character name for create/add_character (default 主角).' },
         characterDescription: { type: 'string', description: 'Main character appearance/identity description for create/add_character.' },
@@ -297,7 +300,7 @@ export function registerVideoTools(ctx, studio, video, ready = Promise.resolve()
             ok: true,
             details: { projects },
             message: projects.length
-              ? projects.map(project => `- ${project.id}「${project.title}」阶段 ${project.stage} · ${project.summary.shotCount} 镜头 · ${project.folder}${project.sessionId && project.sessionId !== sessionId ? ' · 其他对话' : ''}`).join('\n')
+              ? projects.map(project => `- ${project.id}「${project.title}」阶段 ${project.stage} · 类型 ${project.videoTypeLabel || '通用'} · ${project.summary.shotCount} 镜头 · ${project.folder}${project.sessionId && project.sessionId !== sessionId ? ' · 其他对话' : ''}`).join('\n')
               : '还没有视频项目。用 action="create" 新建项目（每个项目会创建独立文件夹）。',
           }
         }
@@ -310,15 +313,19 @@ export function registerVideoTools(ctx, studio, video, ready = Promise.resolve()
             resolution: args.resolution,
             folder: args.folder,
             targetDuration: args.targetDuration,
+            videoType: args.videoType,
             characterName: args.characterName,
             characterDescription: args.characterDescription,
             characterWardrobe: args.characterWardrobe,
             characterAssetIds: args.characterAssetIds,
           })
+          const typeLine = project.videoTypeInfo
+            ? `已套用视频类型「${project.videoTypeInfo.label}」的风格模板（画幅 ${project.videoTypeInfo.aspectRatio}，建议总时长 ${project.videoTypeInfo.suggestedDuration} 秒）；配音建议：${project.videoTypeInfo.voiceGuide}\n`
+            : '未选择内置视频类型，使用通用风格；可在创建或 set_type 时传 videoType 选择内置类型（带货视频 / 真人带货视频 / 短剧 / 搞怪短视频 / 知识口播 / 生活 Vlog / 美食探店 / 情感治愈短片 / 动画小剧场）。\n'
           return {
             ok: true,
             project,
-            message: `${projectSummary(project)}\n已根据原文自动拆分为可编辑草稿脚本（${project.summary.shotCount} 个镜头，预计全部生成 ${project.summary.totalDuration} 秒，约 $${project.summary.estimatedAllCostUsd.toFixed(2)}）。请把脚本摘要展示给用户，并用 save_script 提交润色后的结构化脚本；脚本未确认前不会生成图片或视频。`,
+            message: `${projectSummary(project)}\n${typeLine}已根据原文自动拆分为可编辑草稿脚本（${project.summary.shotCount} 个镜头，预计全部生成 ${project.summary.totalDuration} 秒，约 $${project.summary.estimatedAllCostUsd.toFixed(2)}）。请把脚本摘要展示给用户，并用 save_script 提交润色后的结构化脚本；脚本未确认前不会生成图片或视频。`,
           }
         }
         if (action === 'vfx_catalog') {
@@ -346,6 +353,18 @@ export function registerVideoTools(ctx, studio, video, ready = Promise.resolve()
             project,
             message: `${projectSummary(project)}\n项目位置已${project.relocated === false ? '保持' : '更改为'}：${project.folder}。`,
           }
+        }
+        if (action === 'set_type') {
+          const project = await video.setProjectVideoType({
+            projectId: args.projectId,
+            videoType: args.videoType,
+            applyStyle: args.applyStyle !== false,
+          })
+          const info = project.videoTypeInfo
+          const styleNote = info && args.applyStyle !== false
+            ? `已套用「${info.label}」风格模板并重新编译提示词；脚本与分镜图确认已重置，提示词变化的分镜图/片段已标记为过期。配音建议：${info.voiceGuide}`
+            : '未覆盖现有风格字段，仅更新了类型标记与提示词中的类型说明；如需按类型重设风格可传 applyStyle=true。'
+          return { ok: true, project, message: `${projectSummary(project)}\n视频类型已设为「${info ? info.label : '通用'}」。${styleNote}` }
         }
         if (action === 'delete') {
           if (args.confirmDelete !== true) {

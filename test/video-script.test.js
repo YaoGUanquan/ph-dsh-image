@@ -26,6 +26,7 @@ import {
   normalizeStyle,
 } from '../src/host/video-script.js'
 import { ImageError } from '../src/host/util.js'
+import { VIDEO_TYPES, getVideoType, listVideoTypes, videoTypeStyle } from '../src/host/video-types.js'
 
 const STORY = [
   '清晨的森林里薄雾流动，林夏背着行囊穿过石桥，她望向远方的山顶。“我们一定要在天黑前赶到。”她轻声说。',
@@ -497,4 +498,59 @@ test('targetDuration allocates variable durations, preserves scenes and marks co
   assert.equal(previous.shot.transition, '硬切', 'continuation boundary must be a seamless hard cut, not a dissolve')
   assert.ok(compileVideoPrompt(continuation.shot, adapted, { mode: 'image_to_video' }).includes('【续接上一镜头】'))
   assert.ok(compileVideoPrompt(previous.shot, adapted, { mode: 'image_to_video' }).includes('【为下一镜头留续】'))
+})
+
+test('built-in video types define distinct style presets and drive script prompts', () => {
+  const labels = VIDEO_TYPES.map(type => type.label)
+  for (const expected of ['带货视频', '真人带货视频', '短剧', '搞怪短视频']) {
+    assert.ok(labels.includes(expected), `missing built-in video type ${expected}`)
+  }
+  assert.equal(new Set(VIDEO_TYPES.map(type => type.id)).size, VIDEO_TYPES.length, 'type ids must be unique')
+  assert.equal(new Set(labels).size, labels.length, 'type labels must be unique')
+  assert.equal(new Set(VIDEO_TYPES.map(type => type.style.visualStyle)).size, VIDEO_TYPES.length, 'every type needs its own visual style')
+  for (const type of VIDEO_TYPES) {
+    assert.ok(ASPECT_RATIOS.includes(type.aspectRatio), `${type.id} aspect ratio`)
+    assert.ok(RESOLUTIONS.includes(type.resolution), `${type.id} resolution`)
+    assert.ok(type.suggestedDuration >= 4 && type.suggestedDuration <= 900, `${type.id} duration`)
+    assert.ok(type.description && type.promptNote && type.voiceGuide, `${type.id} text fields`)
+    const style = videoTypeStyle(type)
+    for (const key of Object.keys(DEFAULT_STYLE)) {
+      assert.ok(typeof style[key] === 'string' && style[key].length > 0, `${type.id} style.${key}`)
+    }
+  }
+  assert.equal(getVideoType('带货视频')?.id, 'ecommerce')
+  assert.equal(getVideoType('真人带货')?.id, 'live_ecommerce')
+  assert.equal(getVideoType('短剧')?.id, 'short_drama')
+  assert.equal(getVideoType('搞怪')?.id, 'funny_short')
+  assert.equal(getVideoType('不存在的类型'), null)
+  assert.equal(getVideoType(''), null)
+  assert.ok(listVideoTypes().every(item => item.id && item.label && item.voiceGuide))
+
+  const generic = autoScript({ title: '通用示例', sourceText: STORY })
+  assert.equal(generic.videoType, undefined)
+  assert.equal(generic.style.visualStyle, DEFAULT_STYLE.visualStyle)
+  assert.equal(generic.style.aspectRatio, '16:9')
+
+  const live = autoScript({ title: '好物实测', sourceText: STORY, videoType: '真人带货视频' })
+  assert.equal(live.videoType, 'live_ecommerce')
+  assert.equal(live.style.aspectRatio, '9:16')
+  assert.match(live.style.visualStyle, /真人实拍/)
+  const liveType = getVideoType('live_ecommerce')
+  for (const { shot } of listShots(live)) {
+    assert.ok(shot.imagePrompt.includes(`【视频类型】${liveType.label}`), 'image prompt must carry the type guidance')
+    assert.ok(shot.videoPrompt.includes(`【视频类型】${liveType.label}`), 'video prompt must carry the type guidance')
+    assert.ok(shot.imagePrompt.includes(liveType.style.visualStyle), 'image prompt uses the type visual style')
+    assert.ok(shot.videoPrompt.includes('真人出镜'), 'video prompt uses the type prompt note')
+  }
+  const short = autoScript({ title: '反转短剧', sourceText: STORY, videoType: 'short_drama' })
+  assert.equal(short.videoType, 'short_drama')
+  assert.notEqual(short.style.visualStyle, live.style.visualStyle)
+  assert.ok(short.style.visualStyle.includes('影视剧'))
+  assert.ok(compileVideoPrompt(listShots(short)[0].shot, short, { mode: 'text_to_video' }).includes('【视频类型】短剧'))
+
+  const preserved = normalizeScript({ videoType: 'ecommerce', style: short.style, scenes: [] })
+  assert.equal(preserved.videoType, 'ecommerce')
+  assert.ok(preserved.style.visualStyle.includes('影视剧'), 'explicit style on the script is kept')
+  const dropped = normalizeScript({ videoType: 'not-a-type', scenes: [] })
+  assert.equal('videoType' in dropped, false)
 })

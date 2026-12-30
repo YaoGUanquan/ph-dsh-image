@@ -1,5 +1,6 @@
 import { clipText, ImageError, newId } from './util.js'
 import { expandCameraText, expandVfxText, inferCamera, inferVfx } from './video-vfx.js'
+import { getVideoType, videoTypeStyle } from './video-types.js'
 
 export const DEFAULT_STYLE = {
   visualStyle: '电影级写实数字摄影，材质细节清晰，真实光学与物理模拟',
@@ -180,7 +181,7 @@ function normalizeCharacter(raw) {
   }
 }
 
-export function normalizeShot(raw, { style, index = 0, seen, scene = null } = {}) {
+export function normalizeShot(raw, { style, index = 0, seen, scene = null, videoType = '' } = {}) {
   const input = raw && typeof raw === 'object' ? raw : {}
   const id = uniqueId(input.id, seen || new Set(), 'shot-')
   const title = text(input.title, 160) || `镜头 ${index + 1}`
@@ -211,15 +212,19 @@ export function normalizeShot(raw, { style, index = 0, seen, scene = null } = {}
     imagePrompt: text(input.imagePrompt, 8000),
     videoPrompt: text(input.videoPrompt, 12000),
   }
-  if (!shot.imagePrompt) shot.imagePrompt = compileImagePrompt(shot, { style }, { scene })
-  if (!shot.videoPrompt) shot.videoPrompt = compileVideoPrompt(shot, { style }, { mode: 'image_to_video', scene })
+  const type = getVideoType(videoType)
+  const scriptContext = { style, ...(type ? { videoType: type.id } : {}) }
+  if (!shot.imagePrompt) shot.imagePrompt = compileImagePrompt(shot, scriptContext, { scene })
+  if (!shot.videoPrompt) shot.videoPrompt = compileVideoPrompt(shot, scriptContext, { mode: 'image_to_video', scene })
   return shot
 }
 
 /** Normalize a structured script supplied by a user, agent, or the built-in planner. */
-export function normalizeScript(raw, { title = '', aspectRatio, resolution } = {}) {
+export function normalizeScript(raw, { title = '', aspectRatio, resolution, fallbackStyle = null, videoType } = {}) {
   const input = raw && typeof raw === 'object' ? raw : {}
+  const type = getVideoType(videoType ?? input.videoType ?? '')
   const style = normalizeStyle(input.style, {
+    ...(fallbackStyle && typeof fallbackStyle === 'object' ? fallbackStyle : {}),
     ...(aspectRatio && ASPECT_RATIOS.includes(aspectRatio) ? { aspectRatio } : {}),
     ...(resolution && RESOLUTIONS.includes(resolution) ? { resolution } : {}),
   })
@@ -252,7 +257,7 @@ export function normalizeScript(raw, { title = '', aspectRatio, resolution } = {
     const shots = []
     for (const rawShot of rawShots) {
       if (shotIndex >= SHOT_LIMIT) break
-      shots.push(normalizeShot(rawShot, { style, index: shotIndex, seen: shotIds, scene: sceneMeta }))
+      shots.push(normalizeShot(rawShot, { style, index: shotIndex, seen: shotIds, scene: sceneMeta, videoType: type?.id || '' }))
       shotIndex++
     }
     scenes.push({
@@ -264,7 +269,7 @@ export function normalizeScript(raw, { title = '', aspectRatio, resolution } = {
     const sceneMeta = { id: newId('scene-'), title: '场景 1', summary: '', location: '', timeOfDay: '' }
     scenes.push({
       ...sceneMeta,
-      shots: [normalizeShot({ title: '镜头 1', summary: text(input.logline, 1000) || text(title, 500) || '主角在主要场景中完成核心动作' }, { style, index: 0, seen: shotIds, scene: sceneMeta })],
+      shots: [normalizeShot({ title: '镜头 1', summary: text(input.logline, 1000) || text(title, 500) || '主角在主要场景中完成核心动作' }, { style, index: 0, seen: shotIds, scene: sceneMeta, videoType: type?.id || '' })],
     })
   }
   return {
@@ -274,6 +279,7 @@ export function normalizeScript(raw, { title = '', aspectRatio, resolution } = {
     characters,
     scenes,
     sourceText: text(input.sourceText, 180000),
+    ...(type ? { videoType: type.id } : {}),
   }
 }
 
@@ -325,9 +331,11 @@ export function applyMotionGuard(prompt, { retry = false } = {}) {
  */
 export function compileImagePrompt(shot, script = {}, options = {}) {
   const style = normalizeStyle(script.style)
+  const type = getVideoType(script?.videoType)
   const scene = options.scene || sceneForShot(script, shot)
   const lines = []
   lines.push(`电影分镜关键帧，单幅画面，${style.aspectRatio} 画幅。`)
+  if (type) lines.push(`【视频类型】${type.label}：${type.promptNote}`)
   if (scene) lines.push(`【场景设定】场景「${scene.title || '场景'}」：地点 ${scene.location || '未指定'}；时间 ${scene.timeOfDay || '同场景保持一致'}${scene.summary ? `；概述：${String(scene.summary).replace(/[。；;\s]+$/u, '')}` : ''}。`)
   if (shot.continuationOf) lines.push('【续接镜头】本镜头是上一镜头的续接画面：人物状态、动作方向、服装、场景与光线必须承接上一镜头结尾，呈现在进行中的连续动作，不要当成全新起幅或重新摆姿势。')
   lines.push(`【镜头】${shot.shotSize || '中景'}，${shot.cameraMovement || '固定机位'}的构图起幅；${shot.lens || style.lens}。`)
@@ -349,6 +357,7 @@ export function compileImagePrompt(shot, script = {}, options = {}) {
  */
 export function compileVideoPrompt(shot, script = {}, options = {}) {
   const style = normalizeStyle(script.style)
+  const type = getVideoType(script?.videoType)
   const scene = options.scene || sceneForShot(script, shot)
   const mode = options.mode || 'image_to_video'
   const duration = clampDuration(shot.duration)
@@ -369,6 +378,7 @@ export function compileVideoPrompt(shot, script = {}, options = {}) {
   } else {
     lines.push(`以 @Image1 作为首帧主关键帧，生成 ${duration} 秒连续镜头。保持 @Image1 中主体、服装、场景结构、构图和光线方向一致，从首帧立刻开始表演动作与镜头运动，让画面真正运动起来，不重绘主体外观，不要把首帧原样静止展示。`)
   }
+  if (type) lines.push(`【视频类型】${type.label}：${type.promptNote}`)
   if (scene) lines.push(`【场景设定】场景「${scene.title || '场景'}」：地点 ${scene.location || '未指定'}；时间 ${scene.timeOfDay || '同场景保持一致'}${scene.summary ? `；概述：${String(scene.summary).replace(/[。；;\s]+$/u, '')}` : ''}。`)
   const rows = listShots(script)
   const rowIndex = rows.findIndex(row => row.shot.id === shot.id)
@@ -456,15 +466,19 @@ function extractDialogue(beat) {
  * grouped into readable beats and turned into shots. It is intentionally editable
  * and gives the chat agent a solid structure to refine with its own language model.
  */
-export function autoScript({ title = '', sourceText = '', aspectRatio, resolution, targetDuration } = {}) {
+export function autoScript({ title = '', sourceText = '', aspectRatio, resolution, targetDuration, videoType, style: styleOverride } = {}) {
   const source = text(sourceText, 60000)
+  const type = getVideoType(videoType)
   const fallbackStyle = {
+    ...(type ? videoTypeStyle(type) : {}),
+    ...(styleOverride && typeof styleOverride === 'object' ? styleOverride : {}),
     ...(aspectRatio && ASPECT_RATIOS.includes(aspectRatio) ? { aspectRatio } : {}),
     ...(resolution && RESOLUTIONS.includes(resolution) ? { resolution } : {}),
   }
   const style = normalizeStyle(fallbackStyle)
+  const typeId = type ? type.id : ''
   if (!source) {
-    const empty = normalizeScript({ title: title || '未命名视频', logline: title || '', style, scenes: [] }, { title })
+    const empty = normalizeScript({ title: title || '未命名视频', logline: title || '', style, scenes: [], ...(typeId ? { videoType: typeId } : {}) }, { title, fallbackStyle: style, videoType: typeId })
     return targetDuration ? adaptScriptToTarget(empty, targetDuration) : empty
   }
   const paragraphs = source
@@ -524,7 +538,7 @@ export function autoScript({ title = '', sourceText = '', aspectRatio, resolutio
         dialogue,
         transition: '硬切',
         continuationOf: chunkIndex > 0 ? shots[shots.length - 1]?.id || null : null,
-      }, { style, index: shotIndex, seen, scene: sceneMeta })
+      }, { style, index: shotIndex, seen, scene: sceneMeta, videoType: typeId })
       shots.push(shot)
       shotIndex++
     }
@@ -544,7 +558,8 @@ export function autoScript({ title = '', sourceText = '', aspectRatio, resolutio
     characters: [],
     scenes,
     sourceText: source,
-  }, { title })
+    ...(typeId ? { videoType: typeId } : {}),
+  }, { title, fallbackStyle: style, videoType: typeId })
   return targetDuration ? adaptScriptToTarget(script, targetDuration) : script
 }
 
@@ -590,7 +605,7 @@ export function adaptScriptToTarget(inputScript, targetDuration) {
   const seen = new Set(shots.map(shot => shot.id))
   let index = shots.length
   const rebuildShot = (raw, sceneId) => {
-    const built = normalizeShot(raw, { style, index: index++, seen, scene: sceneMetaOf(sceneId) })
+    const built = normalizeShot(raw, { style, index: index++, seen, scene: sceneMetaOf(sceneId), videoType: script.videoType || '' })
     shotScene.set(built.id, sceneId)
     return built
   }
@@ -689,7 +704,7 @@ export function adaptScriptToTarget(inputScript, targetDuration) {
   shots = shots.map((shot, i) => {
     const sceneId = shotScene.get(shot.id) || firstScene.id
     const raw = { ...shot, duration: Math.min(30, Math.max(4, floors[i])), imagePrompt: '', videoPrompt: '' }
-    const built = normalizeShot(raw, { style, index: i, seen: new Set(), scene: sceneMetaOf(sceneId) })
+    const built = normalizeShot(raw, { style, index: i, seen: new Set(), scene: sceneMetaOf(sceneId), videoType: script.videoType || '' })
     shotScene.set(built.id, sceneId)
     return built
   })
@@ -719,7 +734,8 @@ export function adaptScriptToTarget(inputScript, targetDuration) {
     characters: script.characters,
     sourceText: script.sourceText,
     scenes,
-  }, { title: script.title })
+    ...(script.videoType ? { videoType: script.videoType } : {}),
+  }, { title: script.title, videoType: script.videoType || '' })
 }
 
 export function assertScriptShape(script) {
