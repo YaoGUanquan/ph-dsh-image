@@ -65,6 +65,6 @@ Video task creation is never automatically retried: each request record is persi
 
 ## Updates and compatibility
 
-The settings page checks for releases in `YaoGUanquan/ph-dsh-image`. When the plugin is installed from a pinned GitHub commit or a registry package, the upgrade button asks DSH's plugin manager to update it; the plugin never replaces its own files or approves install scripts. Local-directory installs cannot be updated in place and are explained in the page.
+The settings page checks for releases in `YaoGUanquan/ph-dsh-image`. It first reads the public `releases/latest/download/latest.json` asset (not subject to the unauthenticated GitHub API rate limit) and falls back to `api.github.com` only when that fails; network errors now include the underlying cause instead of a bare `fetch failed`. When the plugin is installed from a pinned GitHub commit or a registry package, the upgrade button asks DSH's plugin manager to update it; the plugin never replaces its own files or approves install scripts. Local-directory installs cannot be updated in place and are explained in the page.
 
 The plugin uses public DSH extension surfaces and closes optional entry points that are unavailable. Its `engines.dsh` range has no upper bound by default; the settings page warns when the running DSH version is not listed as tested. If a future DSH release prevents the plugin from loading at all, recover through DSH's Plugins page.

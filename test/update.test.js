@@ -134,3 +134,59 @@ test('a newer plugin that requires a newer DSH is not offered', async t => {
   assert.equal(checked.canUpdate, false)
   assert.match(checked.reason, /要求 DSH 0\.4\.0/)
 })
+
+test('update check prefers the release asset URL without touching the rate-limited GitHub API', async t => {
+  const { manager } = await makeManager(t)
+  const realFetch = globalThis.fetch
+  t.after(() => { globalThis.fetch = realFetch })
+  const calls = []
+  globalThis.fetch = async url => {
+    calls.push(String(url))
+    return fakeResponse(200, MANIFEST)
+  }
+  const checked = await manager.check()
+  assert.equal(checked.latest.version, '0.2.0')
+  assert.equal(checked.latest.commit, COMMIT)
+  assert.equal(checked.latest.pageUrl, 'https://github.com/YaoGUanquan/ph-dsh-image/releases/tag/v0.2.0')
+  assert.deepEqual(calls, ['https://github.com/YaoGUanquan/ph-dsh-image/releases/latest/download/latest.json'])
+})
+
+test('update check falls back to the GitHub release API when the asset URL fails', async t => {
+  const { manager } = await makeManager(t)
+  const realFetch = globalThis.fetch
+  t.after(() => { globalThis.fetch = realFetch })
+  const calls = []
+  globalThis.fetch = async url => {
+    calls.push(String(url))
+    if (calls.length === 1) throw new TypeError('fetch failed', { cause: { code: 'ECONNRESET', message: 'socket hang up' } })
+    if (String(url).endsWith('/releases/latest')) {
+      return fakeResponse(200, {
+        html_url: 'https://github.com/YaoGUanquan/ph-dsh-image/releases/tag/v0.2.0',
+        assets: [{ name: 'latest.json', browser_download_url: 'https://example.test/latest.json' }],
+      })
+    }
+    return fakeResponse(200, MANIFEST)
+  }
+  const checked = await manager.check()
+  assert.equal(checked.latest.version, '0.2.0')
+  assert.equal(checked.latest.commit, COMMIT)
+  assert.equal(calls.length, 3)
+  assert.ok(calls[0].endsWith('/releases/latest/download/latest.json'))
+  assert.ok(calls[1].endsWith('/releases/latest'))
+})
+
+test('update check reports the underlying network cause when both GitHub paths fail', async t => {
+  const { manager } = await makeManager(t)
+  const realFetch = globalThis.fetch
+  t.after(() => { globalThis.fetch = realFetch })
+  globalThis.fetch = async () => {
+    const error = new TypeError('fetch failed')
+    error.cause = { code: 'ECONNRESET', message: 'socket hang up' }
+    throw error
+  }
+  const checked = await manager.check()
+  assert.equal(checked.latest, null)
+  assert.match(checked.message, /检查更新失败/)
+  assert.match(checked.message, /无法连接 GitHub/)
+  assert.match(checked.message, /ECONNRESET|socket hang up/)
+})

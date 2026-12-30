@@ -4,6 +4,7 @@ import { readJson, writeJsonAtomic } from './storage.js'
 
 export const REPOSITORY = 'YaoGUanquan/ph-dsh-image'
 const RELEASE_LATEST = `https://api.github.com/repos/${REPOSITORY}/releases/latest`
+const RELEASE_MANIFEST = `https://github.com/${REPOSITORY}/releases/latest/download/latest.json`
 const PACKAGE_NAME = 'ph-dsh-image'
 
 async function getJson(url, signal) {
@@ -21,6 +22,51 @@ async function getJson(url, signal) {
     throw error
   }
   return await response.json()
+}
+
+function describeFetchError(error) {
+  if (!error) return '未知错误'
+  if (error.name === 'TimeoutError' || error.name === 'AbortError') return '请求 GitHub 超时，请检查网络或代理后重试'
+  if (error.status) return `GitHub 返回 HTTP ${error.status}`
+  const cause = error.cause && typeof error.cause === 'object' ? error.cause : null
+  const code = cause?.code || cause?.errno || ''
+  const detail = (cause && typeof cause.message === 'string' ? cause.message : '') || error.message || String(error)
+  return `无法连接 GitHub：${detail}${code && !detail.includes(code) ? ` (${code})` : ''}`
+}
+
+function releasePageUrl(version) {
+  return `https://github.com/${REPOSITORY}/releases/tag/v${String(version || '').replace(/^v/i, '')}`
+}
+
+async function fetchLatestManifest() {
+  const errors = []
+  // Public release assets are not subject to the unauthenticated API rate limit
+  // and work on networks where api.github.com is slow or blocked.
+  try {
+    const raw = await getJson(RELEASE_MANIFEST, AbortSignal.timeout(20000))
+    const manifest = validateManifest(raw)
+    return { manifest, pageUrl: releasePageUrl(manifest.version) }
+  } catch (error) {
+    errors.push(error)
+  }
+  try {
+    const release = await getJson(RELEASE_LATEST, AbortSignal.timeout(20000))
+    const asset = Array.isArray(release.assets) ? release.assets.find(item => item && item.name === 'latest.json') : null
+    if (!asset?.browser_download_url) {
+      const error = new Error('最新发布中没有 latest.json 清单')
+      error.code = 'MANIFEST_MISSING'
+      throw error
+    }
+    const raw = await getJson(asset.browser_download_url, AbortSignal.timeout(20000))
+    const manifest = validateManifest(raw)
+    return {
+      manifest,
+      pageUrl: typeof release.html_url === 'string' ? release.html_url : releasePageUrl(manifest.version),
+    }
+  } catch (error) {
+    errors.push(error)
+  }
+  return { errors }
 }
 
 function validateManifest(raw) {
@@ -108,29 +154,16 @@ export class UpdateManager {
   }
 
   async checkLatest() {
-    let release
-    try {
-      release = await getJson(RELEASE_LATEST, AbortSignal.timeout(20000))
-    } catch (error) {
-      if (error && error.status === 404) {
+    const fetched = await fetchLatestManifest()
+    if (!fetched.manifest) {
+      const errors = fetched.errors || []
+      if (errors.length && errors.every(error => error && error.status === 404)) {
         return { latest: null, message: '仓库还没有发布版本。当前可继续使用本地安装版本。' }
       }
-      const message = error && error.name === 'TimeoutError'
-        ? '检查更新超时，请稍后重试。'
-        : `检查更新失败：${error instanceof Error ? error.message : String(error)}`
-      return { latest: null, message }
+      const last = errors[errors.length - 1]
+      return { latest: null, message: `检查更新失败：${describeFetchError(last)}` }
     }
-    const asset = Array.isArray(release.assets) ? release.assets.find(item => item && item.name === 'latest.json') : null
-    if (!asset?.browser_download_url) {
-      return { latest: null, message: '最新发布中没有 latest.json 清单，无法安全确定固定提交。请使用 DSH 插件页更新。' }
-    }
-    let raw
-    try {
-      raw = await getJson(asset.browser_download_url, AbortSignal.timeout(20000))
-    } catch (error) {
-      return { latest: null, message: `下载发布清单失败：${error instanceof Error ? error.message : String(error)}` }
-    }
-    const manifest = validateManifest(raw)
+    const manifest = fetched.manifest
     const state = await this.installed()
     const dshKnown = Boolean(this.dshVersion && parseSemver(this.dshVersion))
     const dshTooOld = Boolean(dshKnown && manifest.minDsh && parseSemver(manifest.minDsh) && compareSemver(this.dshVersion, manifest.minDsh) < 0)
@@ -146,7 +179,7 @@ export class UpdateManager {
       newer,
       verified,
       warning: dshKnown && !verified ? `当前 DSH ${this.dshVersion} 不在此版本的已验证列表内；仍可尝试更新，插件会尽量降级缺失的可选功能。` : '',
-      pageUrl: typeof release.html_url === 'string' ? release.html_url : `https://github.com/${REPOSITORY}/releases`,
+      pageUrl: fetched.pageUrl || `https://github.com/${REPOSITORY}/releases`,
     }
     this.lastCheck = latest
     return {
